@@ -1,0 +1,636 @@
+import { useEffect, useMemo, useRef, useState } from 'react'
+import {
+  Search,
+  Bell,
+  MessageSquare,
+  ChevronDown,
+  LogOut,
+  Award,
+  GraduationCap,
+  FileText,
+  X,
+  BookOpen,
+  Users,
+  CheckCheck,
+  CornerDownLeft,
+  Clock,
+} from 'lucide-react'
+
+function getInitials(name) {
+  if (!name) return 'SV'
+  const parts = name.trim().split(/\s+/)
+  if (parts.length === 1) return parts[0].slice(0, 2).toUpperCase()
+  return (parts[0][0] + parts[parts.length - 1][0]).toUpperCase()
+}
+
+function formatRelativeTime(isoString) {
+  if (!isoString) return 'vừa xong'
+  const diffMs = Date.now() - new Date(isoString).getTime()
+  const mins = Math.max(1, Math.floor(diffMs / 60000))
+  if (mins < 60) return `cách đây ${mins} phút`
+  const hours = Math.floor(mins / 60)
+  if (hours < 24) return `cách đây ${hours} giờ`
+  const days = Math.floor(hours / 24)
+  return `cách đây ${days} ngày`
+}
+
+export default function Navbar({
+  activeNav,
+  selectedCourse,
+  onNavigate,
+  onSelectCourse,
+  onSelectGroup,
+  onLogout,
+  profile,
+  session,
+  courses,
+  myGroups,
+  coursesById,
+  notifications,
+}) {
+  const [openPanel, setOpenPanel] = useState(null) // 'notif' | 'groups' | 'user' | null
+  const [commandOpen, setCommandOpen] = useState(false)
+  const [quickSearch, setQuickSearch] = useState('')
+  const [activeIndex, setActiveIndex] = useState(0)
+
+  const navRef = useRef(null)
+  const searchInputRef = useRef(null)
+
+  const storageKey = `sc_read_notifs_${session?.user?.id || 'guest'}`
+
+  const [readIds, setReadIds] = useState(() => {
+    try {
+      const saved = localStorage.getItem(storageKey)
+      return saved ? JSON.parse(saved) : []
+    } catch {
+      return []
+    }
+  })
+
+  // Đồng bộ lại danh sách thông báo đã đọc khi đổi tài khoản
+  useEffect(() => {
+    try {
+      const saved = localStorage.getItem(storageKey)
+      setReadIds(saved ? JSON.parse(saved) : [])
+    } catch {
+      setReadIds([])
+    }
+  }, [storageKey])
+
+  const saveReadIds = (nextArray) => {
+    const unique = Array.from(new Set(nextArray)).slice(-100)
+    setReadIds(unique)
+    try {
+      localStorage.setItem(storageKey, JSON.stringify(unique))
+    } catch {
+      // Bỏ qua nếu trình duyệt chặn localStorage
+    }
+  }
+
+  const readSet = useMemo(() => new Set(readIds), [readIds])
+  const unreadCount = useMemo(
+    () => notifications.filter((n) => !readSet.has(n.id)).length,
+    [notifications, readSet]
+  )
+
+  const handleMarkAllRead = () => {
+    if (notifications.length === 0) return
+    saveReadIds([...readIds, ...notifications.map((n) => n.id)])
+  }
+
+  const handleOpenNotification = (notif) => {
+    if (!readSet.has(notif.id)) {
+      saveReadIds([...readIds, notif.id])
+    }
+    if (notif.course) {
+      onSelectCourse(notif.course)
+    }
+    setOpenPanel(null)
+  }
+
+  // Đóng dropdown khi bấm ra ngoài
+  useEffect(() => {
+    const handleClickOutside = (e) => {
+      if (navRef.current && !navRef.current.contains(e.target)) {
+        setOpenPanel(null)
+      }
+    }
+    document.addEventListener('mousedown', handleClickOutside)
+    return () => document.removeEventListener('mousedown', handleClickOutside)
+  }, [])
+
+  // Phím tắt toàn cục Ctrl + K (hoặc Cmd + K) để mở tìm kiếm nhanh
+  useEffect(() => {
+    const handleGlobalKey = (e) => {
+      if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'k') {
+        e.preventDefault()
+        setOpenPanel(null)
+        setCommandOpen((prev) => !prev)
+      } else if (e.key === 'Escape') {
+        setCommandOpen(false)
+        setOpenPanel(null)
+      }
+    }
+    window.addEventListener('keydown', handleGlobalKey)
+    return () => window.removeEventListener('keydown', handleGlobalKey)
+  }, [])
+
+  // Tự động focus vào ô nhập khi mở Command Palette
+  useEffect(() => {
+    if (commandOpen) {
+      setQuickSearch('')
+      setActiveIndex(0)
+      setTimeout(() => searchInputRef.current?.focus(), 30)
+    }
+  }, [commandOpen])
+
+  // Danh sách kết quả tìm nhanh gồm cả Môn học và Nhóm đã tham gia
+  const commandItems = useMemo(() => {
+    const q = quickSearch.trim().toLowerCase()
+
+    const matchedCourses = courses
+      .filter((c) => !q || c.name.toLowerCase().includes(q) || c.code.toLowerCase().includes(q))
+      .slice(0, 6)
+      .map((c) => ({
+        key: `course-${c.id}`,
+        kind: 'course',
+        title: c.name,
+        subtitle: `${c.code} · ${c.credits} tín chỉ`,
+        course: c,
+      }))
+
+    const matchedGroups = myGroups
+      .filter((g) => {
+        if (!q) return true
+        const cName = coursesById[g.course_id]?.name?.toLowerCase() || ''
+        return (
+          g.name.toLowerCase().includes(q) ||
+          g.schedule_text.toLowerCase().includes(q) ||
+          cName.includes(q)
+        )
+      })
+      .slice(0, 4)
+      .map((g) => ({
+        key: `group-${g.id}`,
+        kind: 'group',
+        title: g.name,
+        subtitle: `${coursesById[g.course_id]?.code || ''} · ${g.schedule_text}`,
+        course: coursesById[g.course_id],
+        group: g,
+      }))
+
+    return [...matchedGroups, ...matchedCourses]
+  }, [quickSearch, courses, myGroups, coursesById])
+
+  useEffect(() => {
+    setActiveIndex(0)
+  }, [quickSearch])
+
+  const executeCommandItem = (item) => {
+    if (!item) return
+    if (item.kind === 'group' && item.course && item.group) {
+      onSelectCourse(item.course)
+      onSelectGroup(item.group)
+    } else if (item.kind === 'course' && item.course) {
+      onSelectCourse(item.course)
+    }
+    setCommandOpen(false)
+  }
+
+  const handlePaletteKeyDown = (e) => {
+    if (commandItems.length === 0) return
+    if (e.key === 'ArrowDown') {
+      e.preventDefault()
+      setActiveIndex((prev) => (prev + 1) % commandItems.length)
+    } else if (e.key === 'ArrowUp') {
+      e.preventDefault()
+      setActiveIndex((prev) => (prev - 1 + commandItems.length) % commandItems.length)
+    } else if (e.key === 'Enter') {
+      e.preventDefault()
+      executeCommandItem(commandItems[activeIndex])
+    }
+  }
+
+  const togglePanel = (name) => {
+    setOpenPanel((prev) => (prev === name ? null : name))
+  }
+
+  return (
+    <>
+      <header ref={navRef} className="bg-[#004494] text-white sticky top-0 z-40 shadow-sm">
+        <div className="max-w-[1320px] mx-auto px-4 sm:px-6 h-[58px] flex items-center justify-between gap-4">
+          {/* Trái: Biểu trưng + 3 tab điều hướng */}
+          <div className="flex items-center gap-5 sm:gap-7 h-full">
+            <button
+              onClick={() => {
+                setOpenPanel(null)
+                onNavigate('home')
+              }}
+              className="flex items-center gap-2.5 cursor-pointer shrink-0"
+              title="Study Connect — Trang chủ"
+            >
+              <div className="flex flex-col leading-[0.88] font-black tracking-tighter text-white text-[15px] border-r border-white/25 pr-2.5">
+                <span>STUDY</span>
+                <span className="text-[11px] font-bold tracking-widest text-sky-200">CONNECT</span>
+              </div>
+            </button>
+
+            <nav className="flex items-center h-full gap-0.5 sm:gap-1 text-[14px]">
+              {[
+                { id: 'home', label: 'Trang chủ' },
+                { id: 'dashboard', label: 'Trang tổng quan' },
+                { id: 'courses', label: 'Khóa học của tôi' },
+              ].map((item) => {
+                const isActive = selectedCourse ? item.id === 'courses' : activeNav === item.id
+                return (
+                  <button
+                    key={item.id}
+                    onClick={() => {
+                      setOpenPanel(null)
+                      onNavigate(item.id)
+                    }}
+                    className={`relative h-full px-3 sm:px-3.5 flex items-center font-medium transition cursor-pointer ${
+                      isActive ? 'text-white' : 'text-white/85 hover:text-white hover:bg-white/10'
+                    }`}
+                  >
+                    <span>{item.label}</span>
+                    {isActive && (
+                      <span className="absolute bottom-0 left-2 right-2 h-[3px] bg-white rounded-t-xs" />
+                    )}
+                  </button>
+                )
+              })}
+            </nav>
+          </div>
+
+          {/* Phải: Nút tìm nhanh Ctrl+K + Chuông thông báo + Nhóm của tôi + Avatar */}
+          <div className="flex items-center gap-1 sm:gap-2 relative">
+            {/* 1. Nút mở tìm nhanh Ctrl + K */}
+            <button
+              onClick={() => {
+                setOpenPanel(null)
+                setCommandOpen(true)
+              }}
+              title="Tìm nhanh môn học và nhóm (Ctrl + K)"
+              className="hidden lg:inline-flex items-center gap-2.5 px-3 py-1.5 rounded-lg bg-white/12 hover:bg-white/20 border border-white/20 text-xs text-blue-100 transition cursor-pointer"
+            >
+              <Search className="w-3.5 h-3.5 text-sky-200" />
+              <span>Tìm nhanh...</span>
+              <kbd className="px-1.5 py-0.5 rounded bg-black/20 border border-white/20 text-[10px] font-mono text-white/90">
+                Ctrl K
+              </kbd>
+            </button>
+
+            <button
+              onClick={() => {
+                setOpenPanel(null)
+                setCommandOpen(true)
+              }}
+              title="Tìm nhanh (Ctrl + K)"
+              className="lg:hidden p-2 rounded-full hover:bg-white/15 transition cursor-pointer"
+            >
+              <Search className="w-[18px] h-[18px]" />
+            </button>
+
+            {/* 2. Chuông thông báo có trạng thái chưa đọc + Đánh dấu đã đọc */}
+            <div className="relative">
+              <button
+                onClick={() => togglePanel('notif')}
+                title="Các thông báo"
+                className={`relative p-2 rounded-full transition cursor-pointer ${
+                  openPanel === 'notif' ? 'bg-white/20' : 'hover:bg-white/15'
+                }`}
+              >
+                <Bell className="w-[18px] h-[18px]" />
+                {unreadCount > 0 && (
+                  <span className="absolute top-1 right-0.5 min-w-[16px] h-[16px] px-1 rounded-full bg-[#dc2626] text-white text-[10px] font-bold flex items-center justify-center ring-2 ring-[#004494] tabular-nums">
+                    {unreadCount}
+                  </span>
+                )}
+              </button>
+
+              {openPanel === 'notif' && (
+                <div className="absolute right-0 mt-2.5 w-[345px] sm:w-[385px] bg-white text-slate-800 border border-slate-200 rounded-xl shadow-2xl overflow-hidden z-50 animate-fade-in">
+                  <div className="px-4 py-3 border-b border-slate-200 flex items-center justify-between gap-2 bg-white">
+                    <div className="flex items-center gap-2">
+                      <span className="font-semibold text-[15px] text-slate-900">Các thông báo</span>
+                      {unreadCount > 0 && (
+                        <span className="px-1.5 py-0.5 rounded-full bg-[#e8f2fc] text-[#0f6cbf] text-[11px] font-bold tabular-nums">
+                          {unreadCount} mới
+                        </span>
+                      )}
+                    </div>
+
+                    <button
+                      onClick={handleMarkAllRead}
+                      disabled={unreadCount === 0}
+                      className="inline-flex items-center gap-1 text-xs font-medium text-[#0f6cbf] hover:underline disabled:text-slate-400 disabled:no-underline cursor-pointer disabled:cursor-default"
+                    >
+                      <CheckCheck className="w-3.5 h-3.5" />
+                      <span>{unreadCount === 0 ? 'Đã đọc hết' : 'Đánh dấu đã đọc'}</span>
+                    </button>
+                  </div>
+
+                  <div className="max-h-80 overflow-y-auto divide-y divide-slate-200/80">
+                    {notifications.length === 0 ? (
+                      <div className="p-6 text-center text-xs text-slate-500">
+                        Chưa có thông báo mới nào từ các môn học.
+                      </div>
+                    ) : (
+                      notifications.map((n) => {
+                        const isUnread = !readSet.has(n.id)
+                        return (
+                          <div
+                            key={n.id}
+                            onClick={() => handleOpenNotification(n)}
+                            className={`px-4 py-3 transition cursor-pointer ${
+                              isUnread ? 'bg-[#f4f9ff] hover:bg-[#eaf3fe]' : 'bg-white hover:bg-slate-50'
+                            }`}
+                          >
+                            <div className="flex items-start gap-2.5">
+                              <div
+                                className={`w-7 h-7 rounded-lg flex items-center justify-center shrink-0 mt-0.5 ${
+                                  n.type === 'tip'
+                                    ? 'bg-amber-50 text-amber-600 border border-amber-200'
+                                    : 'bg-blue-50 text-[#0f6cbf] border border-blue-200'
+                                }`}
+                              >
+                                {n.type === 'tip' ? (
+                                  <Award className="w-3.5 h-3.5" />
+                                ) : (
+                                  <FileText className="w-3.5 h-3.5" />
+                                )}
+                              </div>
+
+                              <div className="min-w-0 flex-1">
+                                <div className="flex items-start justify-between gap-2">
+                                  <p
+                                    className={`text-[13px] leading-snug line-clamp-2 ${
+                                      isUnread ? 'font-semibold text-slate-900' : 'font-normal text-slate-700'
+                                    }`}
+                                  >
+                                    {n.title}
+                                  </p>
+                                  {isUnread && (
+                                    <span
+                                      title="Chưa đọc"
+                                      className="w-2 h-2 rounded-full bg-[#0f6cbf] shrink-0 mt-1.5"
+                                    />
+                                  )}
+                                </div>
+
+                                <div className="flex items-center justify-between gap-2 mt-1.5">
+                                  <span className="text-[11px] text-slate-500">
+                                    {formatRelativeTime(n.created_at)} · {n.sub}
+                                  </span>
+                                  <span className="text-[11px] font-medium text-[#0f6cbf]">Xem chi tiết</span>
+                                </div>
+                              </div>
+                            </div>
+                          </div>
+                        )
+                      })
+                    )}
+                  </div>
+
+                  <div className="border-t border-slate-200 py-2.5 text-center bg-slate-50/70">
+                    <button
+                      onClick={() => {
+                        setOpenPanel(null)
+                        onNavigate('courses')
+                      }}
+                      className="text-xs font-semibold text-[#0f6cbf] hover:underline cursor-pointer"
+                    >
+                      Xem tất cả môn học
+                    </button>
+                  </div>
+                </div>
+              )}
+            </div>
+
+            {/* 3. Truy cập nhanh Phòng học nhóm */}
+            <div className="relative">
+              <button
+                onClick={() => togglePanel('groups')}
+                title="Phòng học nhóm của tôi"
+                className={`relative p-2 rounded-full transition cursor-pointer ${
+                  openPanel === 'groups' ? 'bg-white/20' : 'hover:bg-white/15'
+                }`}
+              >
+                <MessageSquare className="w-[18px] h-[18px]" />
+                {myGroups.length > 0 && (
+                  <span className="absolute bottom-1.5 right-1.5 w-2 h-2 rounded-full bg-emerald-400 ring-2 ring-[#004494]" />
+                )}
+              </button>
+
+              {openPanel === 'groups' && (
+                <div className="absolute right-0 mt-2.5 w-80 bg-white text-slate-800 border border-slate-200 rounded-xl shadow-2xl overflow-hidden z-50 animate-fade-in">
+                  <div className="px-4 py-3 border-b border-slate-200 flex items-center justify-between">
+                    <span className="font-semibold text-[15px] text-slate-900">Nhóm của tôi</span>
+                    <span className="text-xs text-[#0f6cbf] font-semibold tabular-nums">
+                      {myGroups.length} nhóm
+                    </span>
+                  </div>
+                  <div className="max-h-72 overflow-y-auto divide-y divide-slate-100">
+                    {myGroups.length === 0 ? (
+                      <div className="p-5 text-center text-xs text-slate-500">
+                        Bạn chưa tham gia nhóm ôn tập nào.
+                      </div>
+                    ) : (
+                      myGroups.map((g) => (
+                        <button
+                          key={g.id}
+                          onClick={() => {
+                            const c = coursesById[g.course_id]
+                            if (c) {
+                              onSelectCourse(c)
+                              onSelectGroup(g)
+                            }
+                            setOpenPanel(null)
+                          }}
+                          className="w-full text-left px-4 py-3 hover:bg-[#eef5fc] transition flex items-start gap-2.5 cursor-pointer"
+                        >
+                          <div className="w-8 h-8 rounded-lg bg-[#e8f1fb] text-[#0f6cbf] flex items-center justify-center shrink-0 mt-0.5">
+                            <Users className="w-4 h-4" />
+                          </div>
+                          <div className="min-w-0">
+                            <div className="text-[13px] font-semibold text-slate-900 truncate">{g.name}</div>
+                            <div className="text-[11px] text-slate-500 truncate mt-0.5">
+                              {coursesById[g.course_id]?.code} · {g.schedule_text}
+                            </div>
+                          </div>
+                        </button>
+                      ))
+                    )}
+                  </div>
+                </div>
+              )}
+            </div>
+
+            {/* 4. Avatar tròn + Menu tài khoản */}
+            <div className="relative pl-1">
+              <button
+                onClick={() => togglePanel('user')}
+                className="flex items-center gap-1 py-1 pl-1 pr-1.5 rounded-full hover:bg-white/15 transition cursor-pointer"
+              >
+                <div className="w-8 h-8 rounded-full bg-white text-[#004494] font-bold text-[12px] flex items-center justify-center shadow-xs">
+                  {getInitials(profile?.full_name)}
+                </div>
+                <ChevronDown className="w-3.5 h-3.5 text-white/80" />
+              </button>
+
+              {openPanel === 'user' && (
+                <div className="absolute right-0 mt-2.5 w-64 bg-white text-slate-800 border border-slate-200 rounded-xl shadow-2xl overflow-hidden z-50 animate-fade-in">
+                  <div className="p-4 border-b border-slate-200 bg-slate-50/80">
+                    <div className="font-semibold text-sm text-slate-900">{profile?.full_name || 'Sinh viên'}</div>
+                    <div className="text-xs text-slate-500 mt-0.5 truncate">{session.user.email}</div>
+                    <div className="mt-2.5">
+                      {profile?.is_senior ? (
+                        <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded bg-amber-50 border border-amber-300 text-amber-800 text-[11px] font-semibold">
+                          <Award className="w-3 h-3" /> Khóa trên · {profile.cohort}
+                        </span>
+                      ) : (
+                        <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded bg-blue-50 border border-blue-200 text-[#0f6cbf] text-[11px] font-semibold">
+                          <GraduationCap className="w-3 h-3" /> Sinh viên · {profile?.cohort || 'K26'}
+                        </span>
+                      )}
+                    </div>
+                  </div>
+                  <div className="p-1.5">
+                    <button
+                      onClick={() => {
+                        setOpenPanel(null)
+                        onLogout()
+                      }}
+                      className="w-full flex items-center gap-2 px-3 py-2 rounded-lg text-[13px] font-medium text-red-600 hover:bg-red-50 transition cursor-pointer"
+                    >
+                      <LogOut className="w-4 h-4" />
+                      <span>Đăng xuất</span>
+                    </button>
+                  </div>
+                </div>
+              )}
+            </div>
+          </div>
+        </div>
+      </header>
+
+      {/* BẢNG TÌM KIẾM NHANH COMMAND PALETTE (CTRL + K) */}
+      {commandOpen && (
+        <div
+          onClick={() => setCommandOpen(false)}
+          className="fixed inset-0 bg-slate-900/45 backdrop-blur-[2px] flex items-start justify-center pt-[12vh] px-4 z-50"
+        >
+          <div
+            onClick={(e) => e.stopPropagation()}
+            className="w-full max-w-xl bg-white border border-slate-200 rounded-2xl shadow-2xl overflow-hidden animate-fade-in"
+          >
+            {/* Ô nhập từ khóa */}
+            <div className="px-4 py-3.5 border-b border-slate-200 flex items-center gap-3">
+              <Search className="w-5 h-5 text-[#0f6cbf] shrink-0" />
+              <input
+                ref={searchInputRef}
+                type="text"
+                value={quickSearch}
+                onChange={(e) => setQuickSearch(e.target.value)}
+                onKeyDown={handlePaletteKeyDown}
+                placeholder="Tìm nhanh môn học, mã môn hoặc phòng nhóm của bạn..."
+                className="flex-1 text-sm text-slate-900 bg-transparent focus:outline-none placeholder:text-slate-400"
+              />
+              {quickSearch && (
+                <button
+                  onClick={() => setQuickSearch('')}
+                  className="p-1 text-slate-400 hover:text-slate-600 cursor-pointer"
+                >
+                  <X className="w-4 h-4" />
+                </button>
+              )}
+              <button
+                onClick={() => setCommandOpen(false)}
+                className="px-2 py-0.5 rounded border border-slate-200 bg-slate-50 text-[11px] font-mono text-slate-500 hover:bg-slate-100 cursor-pointer"
+              >
+                ESC
+              </button>
+            </div>
+
+            {/* Danh sách kết quả điều hướng bằng bàn phím */}
+            <div className="max-h-80 overflow-y-auto p-2">
+              {commandItems.length === 0 ? (
+                <div className="py-10 text-center text-sm text-slate-500">
+                  Không tìm thấy môn học hay nhóm nào khớp với <strong>"{quickSearch}"</strong>.
+                </div>
+              ) : (
+                <div className="space-y-1">
+                  {commandItems.map((item, idx) => {
+                    const isSelected = idx === activeIndex
+                    return (
+                      <button
+                        key={item.key}
+                        onMouseEnter={() => setActiveIndex(idx)}
+                        onClick={() => executeCommandItem(item)}
+                        className={`w-full text-left px-3 py-2.5 rounded-xl flex items-center justify-between gap-3 transition cursor-pointer ${
+                          isSelected ? 'bg-[#eef5fc] text-[#004494]' : 'text-slate-700 hover:bg-slate-50'
+                        }`}
+                      >
+                        <div className="flex items-center gap-3 min-w-0">
+                          <div
+                            className={`w-8 h-8 rounded-lg flex items-center justify-center shrink-0 ${
+                              item.kind === 'group'
+                                ? 'bg-emerald-50 text-emerald-700 border border-emerald-200'
+                                : 'bg-[#e8f2fc] text-[#0f6cbf] border border-[#cfe2f7]'
+                            }`}
+                          >
+                            {item.kind === 'group' ? (
+                              <Users className="w-4 h-4" />
+                            ) : (
+                              <BookOpen className="w-4 h-4" />
+                            )}
+                          </div>
+                          <div className="min-w-0">
+                            <div className="text-[13.5px] font-semibold truncate">{item.title}</div>
+                            <div className="text-[11.5px] text-slate-500 truncate flex items-center gap-1.5">
+                              <span>{item.kind === 'group' ? 'Nhóm của tôi' : 'Môn học'}</span>
+                              <span>·</span>
+                              <span className="inline-flex items-center gap-1 truncate">
+                                {item.kind === 'group' && <Clock className="w-3 h-3 shrink-0" />}
+                                {item.subtitle}
+                              </span>
+                            </div>
+                          </div>
+                        </div>
+
+                        {isSelected && (
+                          <span className="inline-flex items-center gap-1 text-[11px] font-medium text-[#0f6cbf] shrink-0">
+                            Mở <CornerDownLeft className="w-3.5 h-3.5" />
+                          </span>
+                        )}
+                      </button>
+                    )
+                  })}
+                </div>
+              )}
+            </div>
+
+            {/* Thanh gợi ý phím tắt dưới đáy */}
+            <div className="px-4 py-2.5 border-t border-slate-100 bg-slate-50/80 flex items-center justify-between text-[11px] text-slate-500">
+              <div className="flex items-center gap-3">
+                <span>
+                  <kbd className="px-1.5 py-0.5 rounded bg-white border border-slate-200 font-mono text-[10px]">↑</kbd>{' '}
+                  <kbd className="px-1.5 py-0.5 rounded bg-white border border-slate-200 font-mono text-[10px]">↓</kbd>{' '}
+                  di chuyển
+                </span>
+                <span>
+                  <kbd className="px-1.5 py-0.5 rounded bg-white border border-slate-200 font-mono text-[10px]">
+                    Enter
+                  </kbd>{' '}
+                  mở nhanh
+                </span>
+              </div>
+              <span>{commandItems.length} kết quả</span>
+            </div>
+          </div>
+        </div>
+      )}
+    </>
+  )
+}
