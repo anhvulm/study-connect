@@ -21,33 +21,47 @@ import {
   Layers,
 } from 'lucide-react'
 
-const SUGGESTED_MAJORS = [
-  'Khoa học Máy tính',
+const COHORTS = ['K26', 'K25', 'K24', 'K23', 'K22']
+const SENIOR_COHORTS = ['K24', 'K23', 'K22']
+
+const FIT_MAJORS = [
   'Công nghệ Thông tin',
-  'Trí tuệ Nhân tạo',
-  'Khoa học Dữ liệu',
+  'Khoa học Máy tính',
   'Kỹ thuật Phần mềm',
   'Hệ thống Thông tin',
+  'Trí tuệ Nhân tạo',
+  'Khoa học Dữ liệu',
+  'Mạng máy tính & Truyền thông dữ liệu',
+]
+
+const FIT_SPECIALIZATIONS = [
+  'Công nghệ Phần mềm',
+  'Hệ thống Thông tin',
+  'Khoa học Máy tính',
+  'Công nghệ Tri thức',
+  'Thị giác Máy tính',
   'Mạng máy tính & Viễn thông',
+  'An toàn Thông tin',
+  'Khoa học Dữ liệu',
 ]
 
 const DEMO_ACCOUNTS = [
   {
-    label: 'Mentor K24',
+    label: 'Mentor · K24',
     name: 'Nguyễn Minh Anh',
     mssv: '240101',
     detail: 'Nhóm G001 · Vi tích phân 1B',
     isMentor: true,
   },
   {
-    label: 'SV K26 · CNTT01',
+    label: 'SV · K26 · CNTT01',
     name: 'Nguyễn Gia Hân',
     mssv: '260201',
     detail: '3 môn · 3 nhóm ôn tập',
     isMentor: false,
   },
   {
-    label: 'SV K26 · CNTT02',
+    label: 'SV · K26 · CNTT02',
     name: 'Phạm Khánh Linh',
     mssv: '260203',
     detail: '2 nhóm · 1 môn chờ lập nhóm',
@@ -55,37 +69,40 @@ const DEMO_ACCOUNTS = [
   },
 ]
 
-// Nếu người dùng nhập thuần 6–10 chữ số (MSSV hoặc MSSV+2CCCD) -> tự nối đuôi @student.hcmus.edu.vn
-function normalizeIdentifierToEmail(raw = '') {
-  const trimmed = raw.trim()
+// Chuẩn email sinh viên HCMUS: đúng 8 số MSSV + 2 số cuối CCCD = 10 chữ số
+const STUDENT_EMAIL_REGEX = /^(\d{8})(\d{2})@student\.hcmus\.edu\.vn$/i
+// Bộ 20 tài khoản demo hiện tại (6 chữ số) — chỉ cho phép ở bước Đăng nhập
+const DEMO_EMAIL_REGEX = /^(\d{6})@student\.hcmus\.edu\.vn$/i
+
+function normalizeLoginIdentifier(raw = '') {
+  const trimmed = raw.trim().toLowerCase()
   if (!trimmed) return ''
-  if (!trimmed.includes('@') && /^\d{6,10}$/.test(trimmed)) {
+  if (!trimmed.includes('@') && (/^\d{10}$/.test(trimmed) || /^\d{6}$/.test(trimmed))) {
     return `${trimmed}@student.hcmus.edu.vn`
   }
-  return trimmed.toLowerCase()
-}
-
-// Kiểm tra định dạng email sinh viên linh hoạt (chấp nhận 6–10 số @student.hcmus.edu.vn hoặc email chuẩn)
-function isValidEmailFormat(email) {
-  return /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)
+  return trimmed
 }
 
 function mapAuthError(rawMessage = '') {
   const msg = rawMessage.toLowerCase()
   if (msg.includes('invalid login credentials')) {
-    return 'MSSV/Email hoặc mật khẩu chưa chính xác. Với tài khoản demo, mật khẩu mặc định là Study@123.'
+    return 'Email sinh viên hoặc mật khẩu chưa chính xác. Với tài khoản demo, mật khẩu mặc định là Study@123.'
   }
   if (msg.includes('user already registered')) {
-    return 'Email hoặc MSSV này đã tồn tại trên hệ thống. Hãy chuyển sang tab Đăng nhập.'
+    return 'Email sinh viên này đã tồn tại trên hệ thống. Hãy chuyển sang tab Đăng nhập.'
   }
-  if (msg.includes('profiles_mssv_unique_idx') || msg.includes('duplicate key')) {
-    return 'MSSV này đã được đăng ký bởi một tài khoản khác.'
+  if (
+    msg.includes('profiles_mssv_unique_idx') ||
+    msg.includes('duplicate key') ||
+    msg.includes('database error saving new user')
+  ) {
+    return 'MSSV 8 số này đã được đăng ký trước đó (mỗi sinh viên chỉ được tạo duy nhất 1 tài khoản).'
   }
   if (msg.includes('password should be at least')) {
     return 'Mật khẩu cần có tối thiểu 6 ký tự.'
   }
   if (msg.includes('invalid email') || msg.includes('unable to validate email')) {
-    return 'Định dạng email chưa hợp lệ. Ví dụ: 260201@student.hcmus.edu.vn hoặc 2612002923@student.hcmus.edu.vn'
+    return 'Email chưa đúng chuẩn sinh viên HCMUS: 8 số MSSV + 2 số cuối CCCD + @student.hcmus.edu.vn.'
   }
   if (msg.includes('rate limit')) {
     return 'Bạn thao tác quá nhanh, vui lòng thử lại sau ít phút.'
@@ -100,20 +117,33 @@ export default function Auth() {
   const [error, setError] = useState('')
   const [infoMsg, setInfoMsg] = useState('')
 
-  // Đăng nhập chấp nhận cả MSSV (6–10 số) lẫn Email đầy đủ
+  // Đăng nhập: email 10 số HCMUS (hoặc 10 số), hoặc acc demo 6 số
+  // Đăng ký: bắt buộc email đúng chuẩn 10 số@student.hcmus.edu.vn
   const [identifier, setIdentifier] = useState('')
   const [password, setPassword] = useState('')
 
-  // Thông tin bổ sung khi đăng ký mới
+  // Thông tin hồ sơ sinh viên Khoa CNTT khi đăng ký mới
   const [fullName, setFullName] = useState('')
-  const [mssv, setMssv] = useState('')
-  const [className, setClassName] = useState('CNTT01')
+  const [className, setClassName] = useState('')
   const [cohort, setCohort] = useState('K26')
+  const [cohortTouched, setCohortTouched] = useState(false)
   const [isSenior, setIsSenior] = useState(false)
   const [major, setMajor] = useState('Khoa học Máy tính')
+  const [specialization, setSpecialization] = useState('')
 
-  const isPureNumericId = !isRegister && /^\d{6,10}$/.test(identifier.trim())
-  const previewLoginEmail = isPureNumericId ? `${identifier.trim()}@student.hcmus.edu.vn` : ''
+  // Tự động trích xuất MSSV 8 số cố định từ email 10 số khi đăng ký
+  const registerMatch = identifier.trim().match(STUDENT_EMAIL_REGEX)
+  const extractedMssv = registerMatch ? registerMatch[1] : ''
+  const extractedCccdTail = registerMatch ? registerMatch[2] : ''
+
+  // Hỗ trợ xem trước email tự động khi gõ 10 số hoặc 6 số ở tab Đăng nhập
+  const trimmedId = identifier.trim()
+  const isLoginNumericShortcut =
+    !isRegister && (/^\d{10}$/.test(trimmedId) || /^\d{6}$/.test(trimmedId))
+  const isTypingEightDigitsOnLogin = !isRegister && /^\d{8}$/.test(trimmedId)
+  const previewLoginEmail = isLoginNumericShortcut ? `${trimmedId}@student.hcmus.edu.vn` : ''
+
+  const canPickSpecialization = SENIOR_COHORTS.includes(cohort)
 
   const switchMode = (registerMode) => {
     setIsRegister(registerMode)
@@ -123,7 +153,31 @@ export default function Auth() {
 
   const handleSelectRole = (senior) => {
     setIsSenior(senior)
-    setCohort(senior ? 'K24' : 'K26')
+    if (!cohortTouched) {
+      setCohort(senior ? 'K24' : 'K26')
+    }
+  }
+
+  const handleCohortChange = (nextCohort) => {
+    setCohort(nextCohort)
+    setCohortTouched(true)
+    if (!SENIOR_COHORTS.includes(nextCohort)) {
+      setSpecialization('')
+    }
+  }
+
+  const handleIdentifierChange = (val) => {
+    setIdentifier(val)
+    // Khi đăng ký, tự khớp khóa K theo 2 số đầu MSSV (VD: 26... -> K26) nếu chưa tự chỉnh khóa
+    if (isRegister && !cohortTouched) {
+      const m = val.trim().match(STUDENT_EMAIL_REGEX)
+      if (m) {
+        const inferredCohort = `K${m[1].slice(0, 2)}`
+        if (COHORTS.includes(inferredCohort)) {
+          setCohort(inferredCohort)
+        }
+      }
+    }
   }
 
   const handleFillDemo = (acc) => {
@@ -134,18 +188,6 @@ export default function Auth() {
     setInfoMsg(`Đã điền tài khoản mẫu: ${acc.name} (${acc.label}). Bấm "Đăng nhập" để vào hệ thống.`)
   }
 
-  // Khi đăng ký, nếu gõ email sinh viên dạng 6-10 số@student... mà ô MSSV đang trống thì tự gợi ý MSSV
-  const handleEmailChange = (val) => {
-    setIdentifier(val)
-    if (isRegister && !mssv.trim()) {
-      const match = val.trim().match(/^(\d{6,10})@student\.hcmus\.edu\.vn$/i)
-      if (match) {
-        const digits = match[1]
-        setMssv(digits.length === 10 ? digits.slice(0, 8) : digits)
-      }
-    }
-  }
-
   const handleSubmit = async (e) => {
     e.preventDefault()
     setError('')
@@ -153,41 +195,41 @@ export default function Auth() {
     setLoading(true)
 
     try {
-      const resolvedEmail = normalizeIdentifierToEmail(identifier)
-
-      if (!isValidEmailFormat(resolvedEmail)) {
-        throw new Error(
-          isRegister
-            ? 'Vui lòng nhập email hợp lệ (VD: 260201@student.hcmus.edu.vn hoặc 2612002923@student.hcmus.edu.vn).'
-            : 'Vui lòng nhập MSSV (6–10 chữ số) hoặc Email hợp lệ.'
-        )
-      }
-
       if (isRegister) {
-        if (!fullName.trim()) {
-          throw new Error('Vui lòng nhập họ và tên đầy đủ của bạn.')
+        const cleanEmail = identifier.trim().toLowerCase()
+        const match = cleanEmail.match(STUDENT_EMAIL_REGEX)
+
+        if (!match) {
+          throw new Error(
+            'Chỉ chấp nhận email sinh viên HCMUS đúng chuẩn 10 chữ số (8 số MSSV + 2 số cuối CCCD)@student.hcmus.edu.vn (VD: 2612002923@student.hcmus.edu.vn).'
+          )
         }
 
-        const cleanMssv = mssv.trim()
-        if (cleanMssv && !/^\d{6,10}$/.test(cleanMssv)) {
-          throw new Error('MSSV chỉ nên gồm 6 đến 10 chữ số (VD: 260201 hoặc 26120029).')
+        if (!fullName.trim()) {
+          throw new Error('Vui lòng nhập họ và tên đầy đủ của bạn.')
         }
 
         if (password.length < 6) {
           throw new Error('Mật khẩu cần ít nhất 6 ký tự.')
         }
 
+        const mssv8 = match[1]
+        const finalMajor =
+          canPickSpecialization && specialization.trim()
+            ? `${major} · CN: ${specialization.trim()}`
+            : major
+
         const { data, error: signUpError } = await supabase.auth.signUp({
-          email: resolvedEmail,
+          email: cleanEmail,
           password,
           options: {
             data: {
               full_name: fullName.trim(),
-              mssv: cleanMssv,
+              mssv: mssv8,
               class_name: isSenior ? '' : className.trim().toUpperCase(),
               cohort,
               is_senior: isSenior,
-              major: major.trim() || 'Công nghệ Thông tin',
+              major: finalMajor,
               status: 'ACTIVE',
             },
           },
@@ -196,10 +238,18 @@ export default function Auth() {
         if (signUpError) throw signUpError
 
         if (data?.user && !data?.session) {
-          setInfoMsg('Tài khoản đã tạo thành công! Vui lòng xác nhận email hoặc chuyển sang Đăng nhập.')
+          setInfoMsg('Tài khoản đã tạo thành công! Vui lòng xác nhận hộp thư Outlook sinh viên hoặc đăng nhập.')
           setIsRegister(false)
         }
       } else {
+        const resolvedEmail = normalizeLoginIdentifier(identifier)
+
+        if (!STUDENT_EMAIL_REGEX.test(resolvedEmail) && !DEMO_EMAIL_REGEX.test(resolvedEmail)) {
+          throw new Error(
+            'Vui lòng dùng Email sinh viên HCMUS (10 chữ số@student.hcmus.edu.vn) hoặc mã tài khoản Demo (6 số).'
+          )
+        }
+
         const { error: signInError } = await supabase.auth.signInWithPassword({
           email: resolvedEmail,
           password,
@@ -253,20 +303,20 @@ export default function Auth() {
               <div className="leading-tight">
                 <div className="font-black text-base tracking-tight">STUDY CONNECT</div>
                 <div className="text-[11px] font-medium text-sky-200 tracking-wide">
-                  HCMUS Learning &amp; Mentoring Hub
+                  FIT · HCMUS Learning &amp; Mentoring Hub
                 </div>
               </div>
             </div>
 
             <div className="mt-6 lg:mt-8">
               <span className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full bg-white/12 border border-white/20 text-[11px] font-medium text-sky-100">
-                20 Học phần HCMUS · HK1 2026–2027
+                Khoa CNTT · HCMUS · HK1 2026–2027
               </span>
               <h1 className="text-xl sm:text-2xl font-bold leading-snug tracking-tight mt-3">
                 Học cùng môn, ghép nhóm chuẩn lịch &amp; cố vấn từ khóa trên
               </h1>
               <p className="text-xs sm:text-[13.5px] text-sky-100/90 mt-2.5 leading-relaxed">
-                Không gian kết nối sinh viên theo từng học phần — tích hợp đề cương 5 chương, quản lý lịch bận và duyệt tài liệu minh bạch.
+                Không gian học tập nội bộ chỉ dành cho sinh viên HCMUS — xác thực theo email trường để đảm bảo cộng đồng học thuật minh bạch.
               </p>
             </div>
 
@@ -276,7 +326,7 @@ export default function Auth() {
                   <Layers className="w-3.5 h-3.5 text-sky-200" />
                 </div>
                 <div>
-                  <div className="font-semibold text-white">20 môn chuẩn Khoa &amp; Đề cương 5 chương</div>
+                  <div className="font-semibold text-white">20 học phần chuẩn &amp; Đề cương 5 chương</div>
                   <div className="text-xs text-sky-100/80">Đầy đủ giảng viên phụ trách và đăng ký theo học phần đang học.</div>
                 </div>
               </li>
@@ -287,7 +337,7 @@ export default function Auth() {
                 </div>
                 <div>
                   <div className="font-semibold text-white">Nhóm ôn tập do Mentor đồng hành</div>
-                  <div className="text-xs text-sky-100/80">Sức chứa linh hoạt đến 80 SV, điểm danh và bình chọn tài liệu ≥ 60%.</div>
+                  <div className="text-xs text-sky-100/80">Sức chứa đến 80 SV, điểm danh và bình chọn tài liệu ≥ 60%.</div>
                 </div>
               </li>
 
@@ -297,7 +347,7 @@ export default function Auth() {
                 </div>
                 <div>
                   <div className="font-semibold text-white">Cảnh báo trùng lịch &amp; Poll khung giờ</div>
-                  <div className="text-xs text-sky-100/80">Đối chiếu lịch bận Sáng/Chiều và đồng bộ tự động vào Lịch tháng.</div>
+                  <div className="text-xs text-sky-100/80">Đối chiếu lịch bận cá nhân và đồng bộ tự động vào Lịch tháng.</div>
                 </div>
               </li>
             </ul>
@@ -306,9 +356,9 @@ export default function Auth() {
           <div className="relative z-10 hidden lg:flex items-center justify-between pt-6 mt-6 border-t border-white/15 text-[11.5px] text-sky-100/80">
             <span className="inline-flex items-center gap-1.5">
               <ShieldCheck className="w-4 h-4 text-emerald-300" />
-              Bảo mật bởi Supabase Auth
+              Chỉ dành cho @student.hcmus.edu.vn
             </span>
-            <span className="font-semibold text-white/95">HCMUS · CNTT</span>
+            <span className="font-semibold text-white/95">FIT · HCMUS</span>
           </div>
         </div>
 
@@ -344,12 +394,12 @@ export default function Auth() {
 
           <div className="mb-5">
             <h2 className="text-xl font-bold text-[#1d2125] tracking-tight">
-              {isRegister ? 'Tạo hồ sơ sinh viên' : 'Chào mừng bạn trở lại'}
+              {isRegister ? 'Tạo hồ sơ sinh viên Khoa CNTT' : 'Chào mừng bạn trở lại'}
             </h2>
             <p className="text-xs sm:text-[13px] text-slate-500 mt-1">
               {isRegister
-                ? 'Hỗ trợ email sinh viên 6–10 số (@student.hcmus.edu.vn) hoặc email cá nhân.'
-                : 'Nhập nhanh MSSV 6 số (VD: 260201) hoặc Email đầy đủ để vào hệ thống.'}
+                ? 'Bắt buộc dùng Email Outlook trường (8 số MSSV + 2 số cuối CCCD)@student.hcmus.edu.vn.'
+                : 'Đăng nhập bằng Email sinh viên HCMUS (10 số) hoặc chọn nhanh tài khoản Demo bên dưới.'}
             </p>
           </div>
 
@@ -368,9 +418,67 @@ export default function Auth() {
           )}
 
           <form onSubmit={handleSubmit} className="space-y-4">
+            {/* Email sinh viên HCMUS (đưa lên đầu ở tab Đăng ký để tự trích xuất MSSV 8 số) */}
+            <div>
+              <label htmlFor="auth-identifier" className="block text-xs font-semibold text-slate-700 mb-1.5">
+                {isRegister ? 'Email Outlook sinh viên HCMUS' : 'Email sinh viên HCMUS (hoặc mã Demo 6 số)'}
+              </label>
+              <div className="relative">
+                <Mail className="w-4 h-4 text-slate-400 absolute left-3.5 top-1/2 -translate-y-1/2" />
+                <input
+                  id="auth-identifier"
+                  type={isRegister ? 'email' : 'text'}
+                  required
+                  autoComplete="username"
+                  placeholder={
+                    isRegister
+                      ? '2612002923@student.hcmus.edu.vn'
+                      : 'VD: 2612002923@student.hcmus.edu.vn hoặc 260201'
+                  }
+                  value={identifier}
+                  onChange={(e) => handleIdentifierChange(e.target.value)}
+                  className="w-full pl-10 pr-3.5 py-2.5 bg-white border border-slate-300 rounded-lg text-sm text-slate-900 placeholder:text-slate-400 focus:outline-none focus:border-[#0f6cbf] focus:ring-2 focus:ring-[#0f6cbf]/15 transition"
+                />
+              </div>
+
+              {isRegister && extractedMssv && (
+                <div className="mt-1.5 text-[11.5px] text-emerald-700 font-medium flex flex-wrap items-center gap-x-2 gap-y-0.5 animate-fade-in">
+                  <span className="inline-flex items-center gap-1">
+                    <CheckCircle2 className="w-3.5 h-3.5 shrink-0" />
+                    Email hợp lệ · MSSV (8 số): <strong className="font-mono">{extractedMssv}</strong>
+                  </span>
+                  <span className="text-slate-400">·</span>
+                  <span className="text-slate-500">
+                    2 số cuối CCCD: <strong className="font-mono text-slate-700">{extractedCccdTail}</strong>
+                  </span>
+                </div>
+              )}
+
+              {isRegister && identifier.trim().length > 0 && !extractedMssv && (
+                <div className="mt-1.5 text-[11px] text-slate-500">
+                  Định dạng bắt buộc: <span className="font-mono text-slate-700">[8 số MSSV][2 số cuối CCCD]@student.hcmus.edu.vn</span> (không dùng email cá nhân).
+                </div>
+              )}
+
+              {previewLoginEmail && (
+                <div className="mt-1.5 text-[11.5px] text-[#0f6cbf] font-medium flex items-center gap-1.5 animate-fade-in">
+                  <ArrowRight className="w-3 h-3 shrink-0" />
+                  <span>
+                    Đăng nhập tự động với: <strong className="font-mono">{previewLoginEmail}</strong>
+                  </span>
+                </div>
+              )}
+
+              {isTypingEightDigitsOnLogin && (
+                <div className="mt-1.5 text-[11.5px] text-amber-700 font-medium animate-fade-in">
+                  Bạn mới nhập 8 số MSSV — vui lòng thêm <strong>2 số cuối CCCD</strong> (tổng 10 số) trước @student.hcmus.edu.vn.
+                </div>
+              )}
+            </div>
+
             {isRegister && (
               <div className="space-y-4 animate-fade-in">
-                {/* Họ tên + MSSV */}
+                {/* Họ tên + MSSV 8 số tự trích xuất (khóa chỉnh sửa để chống giả mạo) */}
                 <div className="grid grid-cols-1 sm:grid-cols-12 gap-3">
                   <div className="sm:col-span-7">
                     <label htmlFor="auth-fullname" className="block text-xs font-semibold text-slate-700 mb-1.5">
@@ -393,18 +501,18 @@ export default function Auth() {
 
                   <div className="sm:col-span-5">
                     <label htmlFor="auth-mssv" className="block text-xs font-semibold text-slate-700 mb-1.5">
-                      MSSV <span className="font-normal text-slate-400">(6–8 số)</span>
+                      MSSV <span className="font-normal text-slate-400">(tự động · 8 số)</span>
                     </label>
                     <div className="relative">
                       <Hash className="w-4 h-4 text-slate-400 absolute left-3.5 top-1/2 -translate-y-1/2" />
                       <input
                         id="auth-mssv"
                         type="text"
-                        inputMode="numeric"
-                        placeholder="VD: 26120029"
-                        value={mssv}
-                        onChange={(e) => setMssv(e.target.value.replace(/\s+/g, ''))}
-                        className="w-full pl-9 pr-3 py-2.5 bg-white border border-slate-300 rounded-lg text-sm text-slate-900 placeholder:text-slate-400 focus:outline-none focus:border-[#0f6cbf] focus:ring-2 focus:ring-[#0f6cbf]/15 transition font-mono"
+                        readOnly
+                        tabIndex={-1}
+                        placeholder="Tự tách từ email"
+                        value={extractedMssv}
+                        className="w-full pl-9 pr-3 py-2.5 bg-slate-50 border border-slate-300 rounded-lg text-sm text-slate-700 placeholder:text-slate-400 font-mono cursor-not-allowed"
                       />
                     </div>
                   </div>
@@ -456,24 +564,23 @@ export default function Auth() {
                   </div>
                 </div>
 
-                {/* Khóa học + Lớp (nếu là SV) + Chuyên ngành */}
+                {/* Khóa (K26–K22) + Lớp (nếu là SV) + Ngành học (Khoa CNTT) */}
                 <div className="grid grid-cols-1 sm:grid-cols-12 gap-3">
-                  <div className="sm:col-span-4">
+                  <div className="sm:col-span-3">
                     <label htmlFor="auth-cohort" className="block text-xs font-semibold text-slate-700 mb-1.5">
-                      Khóa học
+                      Khóa
                     </label>
                     <select
                       id="auth-cohort"
                       value={cohort}
-                      onChange={(e) => setCohort(e.target.value)}
-                      className="w-full px-3 py-2.5 border border-slate-300 rounded-lg text-sm bg-white text-slate-800 focus:outline-none focus:border-[#0f6cbf] focus:ring-2 focus:ring-[#0f6cbf]/15 transition"
+                      onChange={(e) => handleCohortChange(e.target.value)}
+                      className="w-full px-3 py-2.5 border border-slate-300 rounded-lg text-sm bg-white text-slate-800 font-medium focus:outline-none focus:border-[#0f6cbf] focus:ring-2 focus:ring-[#0f6cbf]/15 transition"
                     >
-                      <option value="K27">K27 (Năm 1)</option>
-                      <option value="K26">K26 (Năm 1–2)</option>
-                      <option value="K25">K25 (Năm 2)</option>
-                      <option value="K24">K24 (Năm 3)</option>
-                      <option value="K23">K23 (Năm 4)</option>
-                      <option value="K22">K22 (Cựu SV)</option>
+                      {COHORTS.map((c) => (
+                        <option key={c} value={c}>
+                          {c}
+                        </option>
+                      ))}
                     </select>
                   </div>
 
@@ -493,61 +600,49 @@ export default function Auth() {
                     </div>
                   )}
 
-                  <div className={isSenior ? 'sm:col-span-8' : 'sm:col-span-5'}>
+                  <div className={isSenior ? 'sm:col-span-9' : 'sm:col-span-6'}>
                     <label htmlFor="auth-major" className="block text-xs font-semibold text-slate-700 mb-1.5">
-                      Chuyên ngành
+                      Ngành học <span className="font-normal text-slate-400">(Khoa CNTT)</span>
                     </label>
-                    <input
+                    <select
                       id="auth-major"
-                      type="text"
-                      list="hcmus-majors"
                       value={major}
                       onChange={(e) => setMajor(e.target.value)}
-                      placeholder="Khoa học Máy tính..."
+                      className="w-full px-3 py-2.5 border border-slate-300 rounded-lg text-sm bg-white text-slate-800 focus:outline-none focus:border-[#0f6cbf] focus:ring-2 focus:ring-[#0f6cbf]/15 transition"
+                    >
+                      {FIT_MAJORS.map((m) => (
+                        <option key={m} value={m}>
+                          {m}
+                        </option>
+                      ))}
+                    </select>
+                  </div>
+                </div>
+
+                {/* Chuyên ngành: chỉ mở cho các khóa đã phân chuyên ngành (K24, K23, K22) */}
+                {canPickSpecialization && (
+                  <div className="animate-fade-in">
+                    <label htmlFor="auth-spec" className="block text-xs font-semibold text-slate-700 mb-1.5">
+                      Chuyên ngành <span className="font-normal text-slate-400">(không bắt buộc · dành cho {cohort})</span>
+                    </label>
+                    <input
+                      id="auth-spec"
+                      type="text"
+                      list="fit-specializations"
+                      value={specialization}
+                      onChange={(e) => setSpecialization(e.target.value)}
+                      placeholder="VD: Công nghệ Phần mềm, Thị giác Máy tính, An toàn Thông tin..."
                       className="w-full px-3 py-2.5 bg-white border border-slate-300 rounded-lg text-sm text-slate-900 placeholder:text-slate-400 focus:outline-none focus:border-[#0f6cbf] focus:ring-2 focus:ring-[#0f6cbf]/15 transition"
                     />
-                    <datalist id="hcmus-majors">
-                      {SUGGESTED_MAJORS.map((m) => (
-                        <option key={m} value={m} />
+                    <datalist id="fit-specializations">
+                      {FIT_SPECIALIZATIONS.map((sp) => (
+                        <option key={sp} value={sp} />
                       ))}
                     </datalist>
                   </div>
-                </div>
+                )}
               </div>
             )}
-
-            {/* Email sinh viên hoặc MSSV */}
-            <div>
-              <label htmlFor="auth-identifier" className="block text-xs font-semibold text-slate-700 mb-1.5">
-                {isRegister ? 'Email sinh viên' : 'MSSV hoặc Email sinh viên'}
-              </label>
-              <div className="relative">
-                <Mail className="w-4 h-4 text-slate-400 absolute left-3.5 top-1/2 -translate-y-1/2" />
-                <input
-                  id="auth-identifier"
-                  type={isRegister ? 'email' : 'text'}
-                  required
-                  autoComplete="username"
-                  placeholder={
-                    isRegister
-                      ? '2612002923@student.hcmus.edu.vn'
-                      : 'VD: 260201 hoặc 2612002923@student.hcmus.edu.vn'
-                  }
-                  value={identifier}
-                  onChange={(e) => handleEmailChange(e.target.value)}
-                  className="w-full pl-10 pr-3.5 py-2.5 bg-white border border-slate-300 rounded-lg text-sm text-slate-900 placeholder:text-slate-400 focus:outline-none focus:border-[#0f6cbf] focus:ring-2 focus:ring-[#0f6cbf]/15 transition"
-                />
-              </div>
-
-              {previewLoginEmail && (
-                <div className="mt-1.5 text-[11.5px] text-[#0f6cbf] font-medium flex items-center gap-1.5 animate-fade-in">
-                  <ArrowRight className="w-3 h-3 shrink-0" />
-                  <span>
-                    Đăng nhập tự động với: <strong className="font-mono">{previewLoginEmail}</strong>
-                  </span>
-                </div>
-              )}
-            </div>
 
             {/* Mật khẩu */}
             <div>
@@ -670,7 +765,7 @@ export default function Auth() {
                   onClick={() => switchMode(true)}
                   className="font-semibold text-[#0f6cbf] hover:underline cursor-pointer"
                 >
-                  Đăng ký mới trong 30 giây
+                  Đăng ký bằng email trường
                 </button>
               </>
             )}
@@ -679,7 +774,7 @@ export default function Auth() {
       </div>
 
       <p className="mt-5 text-[11.5px] text-slate-600/90 text-center">
-        Study Connect · Nền tảng hỗ trợ học nhóm &amp; cố vấn môn học dành cho sinh viên HCMUS
+        Study Connect · Nền tảng học nhóm &amp; cố vấn dành riêng cho sinh viên Khoa CNTT — HCMUS
       </p>
     </div>
   )
