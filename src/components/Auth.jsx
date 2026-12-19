@@ -25,13 +25,10 @@ const COHORTS = ['K26', 'K25', 'K24', 'K23', 'K22']
 const SENIOR_COHORTS = ['K24', 'K23', 'K22']
 
 const FIT_MAJORS = [
-  'Công nghệ Thông tin',
-  'Khoa học Máy tính',
-  'Kỹ thuật Phần mềm',
-  'Hệ thống Thông tin',
-  'Trí tuệ Nhân tạo',
-  'Khoa học Dữ liệu',
-  'Mạng máy tính & Truyền thông dữ liệu',
+  'Nhóm ngành Máy tính và Công nghệ thông tin',
+  'Công nghệ thông tin',
+  'Khoa học máy tính',
+  'Trí tuệ nhân tạo',
 ]
 
 const FIT_SPECIALIZATIONS = [
@@ -128,7 +125,7 @@ export default function Auth() {
   const [cohort, setCohort] = useState('K26')
   const [cohortTouched, setCohortTouched] = useState(false)
   const [isSenior, setIsSenior] = useState(false)
-  const [major, setMajor] = useState('Khoa học Máy tính')
+  const [major, setMajor] = useState(FIT_MAJORS[0])
   const [specialization, setSpecialization] = useState('')
 
   // Tự động trích xuất MSSV 8 số cố định từ email 10 số khi đăng ký
