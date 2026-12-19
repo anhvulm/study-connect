@@ -1,5 +1,8 @@
-import { useEffect, useRef, useState } from 'react'
+import { useEffect, useMemo, useRef, useState } from 'react'
 import { supabase } from '../supabaseClient'
+import { checkScheduleConflicts, parseScheduleSlots } from '../utils/scheduleConflict'
+import GroupAttendanceTab from './GroupAttendanceTab'
+import GroupResourcesTab from './GroupResourcesTab'
 import {
   Calendar,
   CalendarPlus,
@@ -22,16 +25,17 @@ import {
   Edit3,
   X,
   UserMinus,
+  UserX,
   RefreshCw,
   Sparkles,
   Link2,
+  ClipboardCheck,
+  AlertTriangle,
 } from 'lucide-react'
 
-const RESOURCE_TAGS = ['Đề thi các năm', 'Slide bài giảng', 'Note tóm tắt', 'Bài tập mẫu', 'Tài liệu']
-
 const QUICK_SLOTS = [
-  'Thứ 2 & Thứ 4, 20:00 - 21:30',
-  'Thứ 3 & Thứ 5, 20:00 - 21:30',
+  'Thứ 2, 19:00 - 21:00',
+  'Thứ 4 & Thứ 6, 19:30 - 21:00',
   'Thứ 7, 09:00 - 11:00',
   'Chủ nhật, 19:30 - 21:30',
 ]
@@ -60,14 +64,11 @@ function formatLinkIfUrl(str) {
 function formatMessageTime(iso) {
   if (!iso) return ''
   const d = new Date(iso)
-  return d.toLocaleTimeString('vi-VN', { hour: '2-digit', minute: '2-digit' }) +
+  return (
+    d.toLocaleTimeString('vi-VN', { hour: '2-digit', minute: '2-digit' }) +
     ' · ' +
     d.toLocaleDateString('vi-VN', { day: '2-digit', month: '2-digit' })
-}
-
-function formatShortDate(iso) {
-  if (!iso) return ''
-  return new Date(iso).toLocaleDateString('vi-VN', { day: '2-digit', month: '2-digit', year: 'numeric' })
+  )
 }
 
 function RoomSkeleton() {
@@ -90,6 +91,8 @@ export default function GroupRoom({
   group,
   session,
   profile,
+  busySchedules = [],
+  allMyGroups = [],
   onBackToCourse,
   onBackToCourses,
   onGroupUpdated,
@@ -104,8 +107,11 @@ export default function GroupRoom({
   const [votes, setVotes] = useState([])
   const [messages, setMessages] = useState([])
   const [resources, setResources] = useState([])
+  const [resourceVotes, setResourceVotes] = useState([])
+  const [attendanceSessions, setAttendanceSessions] = useState([])
+  const [attendanceRecords, setAttendanceRecords] = useState([])
 
-  // 3 Tab trong phòng nhóm: 'poll' | 'chat' | 'resources'
+  // 4 Tab trong phòng nhóm: 'poll' | 'attendance' | 'chat' | 'resources'
   const [activeTab, setActiveTab] = useState('poll')
   const [toast, setToast] = useState('')
 
@@ -118,17 +124,7 @@ export default function GroupRoom({
   const [sendingMsg, setSendingMsg] = useState(false)
   const messagesEndRef = useRef(null)
 
-  // Modal thêm tài liệu nhóm
-  const [showResourceModal, setShowResourceModal] = useState(false)
-  const [resourceForm, setResourceForm] = useState({
-    title: '',
-    url: '',
-    tag: 'Note tóm tắt',
-    semester: 'HK1 2026-2027',
-  })
-  const [submittingRes, setSubmittingRes] = useState(false)
-
-  // Modal chỉnh sửa lịch / link họp (Trưởng nhóm)
+  // Modal chỉnh sửa lịch / link họp (Mentor / Trưởng nhóm)
   const [showEditModal, setShowEditModal] = useState(false)
   const [editForm, setEditForm] = useState({
     schedule_text: group.schedule_text || '',
@@ -145,14 +141,13 @@ export default function GroupRoom({
     setToast(msg)
     setTimeout(() => {
       setToast((prev) => (prev === msg ? '' : prev))
-    }, 2800)
+    }, 3000)
   }
 
   // Đóng nhanh modal bằng phím Esc
   useEffect(() => {
     const onKeyDown = (e) => {
       if (e.key === 'Escape') {
-        setShowResourceModal(false)
         setShowEditModal(false)
       }
     }
@@ -170,21 +165,39 @@ export default function GroupRoom({
       { data: optionsData },
       { data: messagesData },
       { data: resourcesData },
+      { data: sessionsData },
     ] = await Promise.all([
       supabase.from('study_groups').select('*').eq('id', group.id).single(),
-      supabase.from('profiles').select('id, full_name, cohort, is_senior, major'),
+      supabase
+        .from('profiles')
+        .select('id, full_name, cohort, is_senior, major, mssv, class_name, support_course_code'),
       supabase.from('group_members').select('*').eq('group_id', group.id).order('joined_at', { ascending: true }),
       supabase.from('schedule_options').select('*').eq('group_id', group.id).order('created_at', { ascending: true }),
       supabase.from('group_messages').select('*').eq('group_id', group.id).order('created_at', { ascending: true }),
       supabase.from('resources').select('*').eq('group_id', group.id).order('created_at', { ascending: false }),
+      supabase
+        .from('attendance_sessions')
+        .select('*')
+        .eq('group_id', group.id)
+        .order('session_date', { ascending: false })
+        .order('created_at', { ascending: false }),
     ])
 
     const optionIds = (optionsData || []).map((o) => o.id)
-    let votesData = []
-    if (optionIds.length > 0) {
-      const { data: vData } = await supabase.from('schedule_votes').select('*').in('option_id', optionIds)
-      votesData = vData || []
-    }
+    const resourceIds = (resourcesData || []).map((r) => r.id)
+    const sessionIds = (sessionsData || []).map((s) => s.id)
+
+    const [votesRes, resVotesRes, recordsRes] = await Promise.all([
+      optionIds.length > 0
+        ? supabase.from('schedule_votes').select('*').in('option_id', optionIds)
+        : Promise.resolve({ data: [] }),
+      resourceIds.length > 0
+        ? supabase.from('resource_public_votes').select('*').in('resource_id', resourceIds)
+        : Promise.resolve({ data: [] }),
+      sessionIds.length > 0
+        ? supabase.from('attendance_records').select('*').in('session_id', sessionIds)
+        : Promise.resolve({ data: [] }),
+    ])
 
     const map = {}
     ;(profilesData || []).forEach((p) => {
@@ -203,9 +216,12 @@ export default function GroupRoom({
     setProfilesMap(map)
     setMembers(membersData || [])
     setOptions(optionsData || [])
-    setVotes(votesData)
+    setVotes(votesRes.data || [])
     setMessages(messagesData || [])
     setResources(resourcesData || [])
+    setResourceVotes(resVotesRes.data || [])
+    setAttendanceSessions(sessionsData || [])
+    setAttendanceRecords(recordsRes.data || [])
     setLoading(false)
   }
 
@@ -213,7 +229,7 @@ export default function GroupRoom({
     fetchRoomData(false)
   }, [group.id])
 
-  // Tự động làm mới nhẹ mỗi 5 giây khi đang ở tab Thảo luận (hữu ích khi demo 2 tài khoản)
+  // Tự động làm mới nhẹ mỗi 5 giây khi đang ở tab Thảo luận
   useEffect(() => {
     if (activeTab !== 'chat') return
     const timer = setInterval(() => {
@@ -229,6 +245,40 @@ export default function GroupRoom({
     }
   }, [messages.length, activeTab])
 
+  // Kiểm tra xung đột lịch chính thức hiện tại của phòng nhóm
+  const officialConflict = useMemo(
+    () => checkScheduleConflicts(groupData, busySchedules, allMyGroups, groupData.id),
+    [groupData, busySchedules, allMyGroups]
+  )
+
+  // Kiểm tra xung đột thời gian thực cho ô nhập phương án mới
+  const newSlotConflict = useMemo(() => {
+    if (!newSlot.trim()) return { hasConflict: false, busyConflicts: [], groupConflicts: [] }
+    return checkScheduleConflicts(newSlot.trim(), busySchedules, allMyGroups, groupData.id)
+  }, [newSlot, busySchedules, allMyGroups, groupData.id])
+
+  // Đếm số buổi vắng không phép theo từng thành viên
+  const absentCountByUser = useMemo(() => {
+    const counts = {}
+    attendanceRecords.forEach((r) => {
+      if (r.status === 'ABSENT') {
+        counts[r.user_id] = (counts[r.user_id] || 0) + 1
+      }
+    })
+    return counts
+  }, [attendanceRecords])
+
+  // Tách sinh viên và Mentor để tính sức chứa chuẩn (Mentor không tính vào 80 SV)
+  const mentorMembers = useMemo(() => members.filter((m) => m.role === 'mentor'), [members])
+  const studentMembers = useMemo(() => members.filter((m) => m.role !== 'mentor'), [members])
+  const flaggedCount = useMemo(
+    () =>
+      studentMembers.filter(
+        (m) => m.user_id !== groupData.creator_id && (absentCountByUser[m.user_id] || 0) > 2
+      ).length,
+    [studentMembers, groupData.creator_id, absentCountByUser]
+  )
+
   // --- 1. BÌNH CHỌN THỐNG NHẤT LỊCH HỌC ---
   const handleAddSlot = async (e) => {
     e.preventDefault()
@@ -243,7 +293,6 @@ export default function GroupRoom({
       .single()
 
     if (!error && createdOpt) {
-      // Tự động tích chọn luôn cho người đề xuất
       await supabase.from('schedule_votes').insert([{ option_id: createdOpt.id, user_id: userId }])
       setNewSlot('')
       showToastMsg('Đã thêm khung giờ đề xuất vào danh sách bình chọn.')
@@ -252,12 +301,23 @@ export default function GroupRoom({
     setSubmittingSlot(false)
   }
 
-  const handleToggleVote = async (optionId) => {
-    const hasVoted = votes.some((v) => v.option_id === optionId && v.user_id === userId)
-    if (hasVoted) {
-      await supabase.from('schedule_votes').delete().eq('option_id', optionId).eq('user_id', userId)
+  const handleToggleVote = async (opt) => {
+    const hasVoted = votes.some((v) => v.option_id === opt.id && v.user_id === userId)
+    if (!hasVoted) {
+      const conflict = checkScheduleConflicts(opt.time_slot, busySchedules, allMyGroups, groupData.id)
+      if (conflict.hasConflict) {
+        const reasons = [
+          ...conflict.busyConflicts.map((c) => `• Lịch bận cá nhân: ${c.message}`),
+          ...conflict.groupConflicts.map((c) => `• Nhóm khác đang học: ${c.message}`),
+        ].join('\n')
+        const ok = window.confirm(
+          `Khung giờ "${opt.time_slot}" đang trùng lịch của bạn:\n${reasons}\n\nBạn vẫn muốn tích chọn rảnh khung giờ này chứ?`
+        )
+        if (!ok) return
+      }
+      await supabase.from('schedule_votes').insert([{ option_id: opt.id, user_id: userId }])
     } else {
-      await supabase.from('schedule_votes').insert([{ option_id: optionId, user_id: userId }])
+      await supabase.from('schedule_votes').delete().eq('option_id', opt.id).eq('user_id', userId)
     }
     await fetchRoomData(true)
   }
@@ -268,9 +328,21 @@ export default function GroupRoom({
   }
 
   const handleFinalizeSchedule = async (timeSlot) => {
+    const parsed = parseScheduleSlots(timeSlot)[0]
+    const updatePayload = {
+      schedule_text: timeSlot,
+      ...(parsed
+        ? {
+            day_of_week: parsed.day_of_week,
+            start_time: parsed.startTime || null,
+            end_time: parsed.endTime || null,
+          }
+        : {}),
+    }
+
     const { data: updated, error } = await supabase
       .from('study_groups')
-      .update({ schedule_text: timeSlot })
+      .update(updatePayload)
       .eq('id', groupData.id)
       .select()
       .single()
@@ -282,16 +354,26 @@ export default function GroupRoom({
     }
   }
 
-  // --- 2. CẬP NHẬT THÔNG TIN NHÓM (TRƯỞNG NHÓM) ---
+  // --- 2. CẬP NHẬT THÔNG TIN NHÓM (MENTOR / TRƯỞNG NHÓM) ---
   const handleSaveEdit = async (e) => {
     e.preventDefault()
     setFormError('')
     setSavingEdit(true)
 
+    const cleanSchedule = editForm.schedule_text.trim()
+    const parsed = parseScheduleSlots(cleanSchedule)[0]
+
     const { data: updated, error } = await supabase
       .from('study_groups')
       .update({
-        schedule_text: editForm.schedule_text.trim(),
+        schedule_text: cleanSchedule,
+        ...(parsed
+          ? {
+              day_of_week: parsed.day_of_week,
+              start_time: parsed.startTime || null,
+              end_time: parsed.endTime || null,
+            }
+          : {}),
         meeting_link: formatLinkIfUrl(editForm.meeting_link),
         format: editForm.format,
         description: editForm.description.trim(),
@@ -337,46 +419,30 @@ export default function GroupRoom({
     await fetchRoomData(true)
   }
 
-  // --- 4. TÀI LIỆU RIÊNG CỦA NHÓM ---
-  const handleAddGroupResource = async (e) => {
-    e.preventDefault()
-    setFormError('')
-    setSubmittingRes(true)
+  // --- 4. QUẢN LÝ THÀNH VIÊN (MỜI RỜI NHÓM KHI VẮNG > 2 BUỔI / RỜI NHÓM / GIẢI TÁN) ---
+  const handleKickMember = async (targetUserId, targetName) => {
+    if (!isLeader || targetUserId === userId) return
+    const absentCount = absentCountByUser[targetUserId] || 0
+    const ok = window.confirm(
+      `Xác nhận mời thành viên "${targetName || 'Sinh viên'}" (hiện vắng ${absentCount} buổi) rời khỏi nhóm "${groupData.name}"?`
+    )
+    if (!ok) return
 
-    const raw = resourceForm.url.trim()
-    const finalUrl = /^https?:\/\//i.test(raw) ? raw : `https://${raw}`
+    const { error } = await supabase
+      .from('group_members')
+      .delete()
+      .eq('group_id', groupData.id)
+      .eq('user_id', targetUserId)
 
-    const { error } = await supabase.from('resources').insert([
-      {
-        course_id: course.id,
-        group_id: groupData.id,
-        uploader_id: userId,
-        title: resourceForm.title.trim(),
-        url: finalUrl,
-        tag: resourceForm.tag,
-        semester: resourceForm.semester.trim() || 'HK1 2026-2027',
-      },
-    ])
-
-    setSubmittingRes(false)
     if (error) {
-      setFormError('Không thể thêm tài liệu: ' + error.message)
+      showToastMsg('Không thể mời rời nhóm: ' + error.message)
       return
     }
 
-    setResourceForm({ title: '', url: '', tag: 'Note tóm tắt', semester: 'HK1 2026-2027' })
-    setShowResourceModal(false)
-    showToastMsg('Đã chia sẻ tài liệu vào phòng nhóm.')
+    showToastMsg(`Đã mời ${targetName || 'thành viên'} rời khỏi nhóm.`)
     await fetchRoomData(true)
   }
 
-  const handleDeleteResource = async (resId) => {
-    if (!window.confirm('Bạn muốn xóa tài liệu này khỏi nhóm?')) return
-    await supabase.from('resources').delete().eq('id', resId)
-    await fetchRoomData(true)
-  }
-
-  // --- 5. RỜI NHÓM / XÓA NHÓM / TIỆN ÍCH ---
   const handleLeaveGroup = async () => {
     if (!window.confirm('Bạn chắc chắn muốn rời khỏi nhóm ôn tập này?')) return
     await supabase.from('group_members').delete().eq('group_id', groupData.id).eq('user_id', userId)
@@ -384,7 +450,7 @@ export default function GroupRoom({
   }
 
   const handleDeleteGroup = async () => {
-    if (!window.confirm('Xóa nhóm sẽ xóa toàn bộ lịch học, bình chọn và thảo luận. Tiếp tục?')) return
+    if (!window.confirm('Xóa nhóm sẽ xóa toàn bộ lịch học, điểm danh, bình chọn và thảo luận. Tiếp tục?')) return
     await supabase.from('study_groups').delete().eq('id', groupData.id)
     onBackToCourse()
   }
@@ -399,7 +465,6 @@ export default function GroupRoom({
     }
   }
 
-  // Link thêm nhanh sự kiện vào Google Calendar
   const gCalUrl = `https://calendar.google.com/calendar/render?action=TEMPLATE&text=${encodeURIComponent(
     `[Study Connect] ${groupData.name} (${course.code})`
   )}&details=${encodeURIComponent(
@@ -408,7 +473,7 @@ export default function GroupRoom({
     }`
   )}&location=${encodeURIComponent(groupData.meeting_link || groupData.format)}`
 
-  // Thống kê bình chọn
+  // Thống kê bình chọn khung giờ
   const maxVotes = options.reduce((max, opt) => {
     const count = votes.filter((v) => v.option_id === opt.id).length
     return count > max ? count : max
@@ -420,7 +485,19 @@ export default function GroupRoom({
     return countB - countA
   })
 
-  const memberRatio = Math.min(100, Math.round((members.length / Math.max(1, groupData.max_members)) * 100))
+  const memberRatio = Math.min(100, Math.round((studentMembers.length / Math.max(1, groupData.max_members)) * 100))
+
+  // Sắp xếp danh sách thành viên: Mentor/Trưởng nhóm trước, sau đó theo MSSV
+  const sortedMembers = useMemo(() => {
+    return [...members].sort((a, b) => {
+      const aLead = a.user_id === groupData.creator_id || a.role === 'mentor' ? 0 : 1
+      const bLead = b.user_id === groupData.creator_id || b.role === 'mentor' ? 0 : 1
+      if (aLead !== bLead) return aLead - bLead
+      const aKey = profilesMap[a.user_id]?.mssv || profilesMap[a.user_id]?.full_name || ''
+      const bKey = profilesMap[b.user_id]?.mssv || profilesMap[b.user_id]?.full_name || ''
+      return aKey.localeCompare(bKey, 'vi')
+    })
+  }, [members, groupData.creator_id, profilesMap])
 
   return (
     <div className="animate-fade-in">
@@ -442,19 +519,26 @@ export default function GroupRoom({
           {course.code} — {course.name}
         </button>
         <span className="text-slate-400">/</span>
-        <span className="text-slate-700">Phòng học nhóm</span>
+        <span className="text-slate-700">
+          {groupData.group_code ? `Phòng nhóm ${groupData.group_code}` : 'Phòng học nhóm'}
+        </span>
       </nav>
 
       {/* 2. TIÊU ĐỀ PHÒNG NHÓM + NÚT ĐIỀU HƯỚNG */}
       <div className="flex flex-col sm:flex-row sm:items-start justify-between gap-4 mb-5">
         <div>
           <div className="flex flex-wrap items-center gap-2">
+            {groupData.group_code && (
+              <span className="px-2.5 py-0.5 rounded-md bg-[#004494] text-white text-xs font-mono font-bold">
+                {groupData.group_code}
+              </span>
+            )}
             <h1 className="text-2xl sm:text-[26px] font-bold text-[#1d2125] tracking-tight leading-snug">
               {groupData.name}
             </h1>
             {isLeader && (
               <span className="inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full bg-amber-50 border border-amber-300 text-amber-800 text-[11px] font-semibold">
-                <Crown className="w-3 h-3" /> Trưởng nhóm
+                <Crown className="w-3 h-3" /> {profile?.is_senior ? 'Mentor phụ trách' : 'Trưởng nhóm'}
               </span>
             )}
           </div>
@@ -467,7 +551,8 @@ export default function GroupRoom({
               {groupData.format}
             </span>
             <span className="text-slate-500 tabular-nums">
-              · {members.length}/{groupData.max_members} thành viên
+              · {studentMembers.length}/{groupData.max_members} SV
+              {mentorMembers.length > 0 ? ` (+${mentorMembers.length} Mentor)` : ''}
             </span>
           </div>
         </div>
@@ -500,17 +585,53 @@ export default function GroupRoom({
         </div>
       </div>
 
-      {/* 3. BANNER LỊCH HỌC CHÍNH THỨC & PHÒNG HỌP (HIỂN THỊ NỔI BẬT NGAY ĐẦU PHÒNG) */}
-      <div className="rounded-xl border border-[#cce0f5] bg-[#f5f9fe] p-4 sm:p-5 mb-6 flex flex-col lg:flex-row lg:items-center justify-between gap-4">
+      {/* 3. BANNER LỊCH HỌC CHÍNH THỨC & PHÒNG HỌP */}
+      <div
+        className={`rounded-xl border p-4 sm:p-5 mb-6 flex flex-col lg:flex-row lg:items-center justify-between gap-4 ${
+          officialConflict.hasConflict
+            ? 'border-red-300 bg-red-50/40'
+            : 'border-[#cce0f5] bg-[#f5f9fe]'
+        }`}
+      >
         <div className="flex items-start gap-3.5 min-w-0">
-          <div className="w-10 h-10 rounded-xl bg-[#0f6cbf] text-white flex items-center justify-center shrink-0 mt-0.5 shadow-xs">
-            <Calendar className="w-5 h-5" />
+          <div
+            className={`w-10 h-10 rounded-xl text-white flex items-center justify-center shrink-0 mt-0.5 shadow-xs ${
+              officialConflict.hasConflict ? 'bg-red-600' : 'bg-[#0f6cbf]'
+            }`}
+          >
+            {officialConflict.hasConflict ? (
+              <AlertTriangle className="w-5 h-5" />
+            ) : (
+              <Calendar className="w-5 h-5" />
+            )}
           </div>
           <div className="min-w-0">
-            <div className="text-[11px] font-bold uppercase tracking-wider text-[#0f6cbf]">
-              Lịch học chính thức của nhóm
+            <div className="flex flex-wrap items-center gap-2">
+              <span
+                className={`text-[11px] font-bold uppercase tracking-wider ${
+                  officialConflict.hasConflict ? 'text-red-700' : 'text-[#0f6cbf]'
+                }`}
+              >
+                Lịch học chính thức của nhóm
+              </span>
+              {officialConflict.hasConflict && (
+                <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full bg-red-100 border border-red-300 text-red-700 text-[10.5px] font-bold">
+                  <AlertTriangle className="w-3 h-3" /> Đang trùng lịch của bạn
+                </span>
+              )}
             </div>
             <div className="text-base font-bold text-[#1d2125] mt-0.5">{groupData.schedule_text}</div>
+
+            {officialConflict.hasConflict && (
+              <div className="mt-1.5 text-xs text-red-800 space-y-0.5">
+                {officialConflict.busyConflicts.map((c, idx) => (
+                  <div key={`ob-${idx}`}>• Trùng lịch bận cá nhân: {c.message}</div>
+                ))}
+                {officialConflict.groupConflicts.map((c, idx) => (
+                  <div key={`og-${idx}`}>• Trùng nhóm đang học: {c.message}</div>
+                ))}
+              </div>
+            )}
 
             {groupData.meeting_link ? (
               <div className="flex flex-wrap items-center gap-2 mt-1.5 text-xs">
@@ -559,20 +680,26 @@ export default function GroupRoom({
         </div>
       </div>
 
-      {/* 4. BỐ CỤC CHÍNH 2 CỘT: TRÁI (3 TAB HOẠT ĐỘNG) — PHẢI (THÀNH VIÊN & THÔNG TIN) */}
+      {/* 4. BỐ CỤC CHÍNH 2 CỘT: TRÁI (4 TAB HOẠT ĐỘNG) — PHẢI (THÀNH VIÊN & THÔNG TIN) */}
       {loading ? (
         <RoomSkeleton />
       ) : (
         <div className="grid grid-cols-1 lg:grid-cols-12 gap-6 items-start">
           {/* CỘT TRÁI (8 PHẦN) */}
           <div className="lg:col-span-8">
-            {/* Thanh 3 Tab ngang chuẩn Moodle 4.x */}
+            {/* Thanh 4 Tab ngang chuẩn Moodle 4.x */}
             <div className="border-b border-[#dee2e6] mb-5 overflow-x-auto">
               <div className="flex items-center gap-1 min-w-max">
                 {[
-                  { id: 'poll', label: `Thống nhất lịch học (${options.length})`, icon: Clock },
-                  { id: 'chat', label: `Thảo luận nhóm (${messages.length})`, icon: MessageSquare },
-                  { id: 'resources', label: `Tài liệu nhóm (${resources.length})`, icon: FileText },
+                  { id: 'poll', label: `Lịch học (${options.length})`, icon: Clock },
+                  {
+                    id: 'attendance',
+                    label: `Điểm danh (${attendanceSessions.length})`,
+                    icon: ClipboardCheck,
+                    alertBadge: flaggedCount,
+                  },
+                  { id: 'chat', label: `Thảo luận (${messages.length})`, icon: MessageSquare },
+                  { id: 'resources', label: `Tài liệu (${resources.length})`, icon: FileText },
                 ].map((tab) => {
                   const Icon = tab.icon
                   const isActive = activeTab === tab.id
@@ -580,7 +707,7 @@ export default function GroupRoom({
                     <button
                       key={tab.id}
                       onClick={() => setActiveTab(tab.id)}
-                      className={`relative px-4 py-3 text-[13.5px] inline-flex items-center gap-2 transition cursor-pointer whitespace-nowrap ${
+                      className={`relative px-3.5 py-3 text-[13.5px] inline-flex items-center gap-1.5 transition cursor-pointer whitespace-nowrap ${
                         isActive
                           ? 'text-[#0f6cbf] font-semibold'
                           : 'text-slate-600 hover:text-[#1d2125] hover:bg-slate-50 font-medium'
@@ -588,6 +715,14 @@ export default function GroupRoom({
                     >
                       <Icon className="w-4 h-4" />
                       <span>{tab.label}</span>
+                      {tab.alertBadge > 0 && (
+                        <span
+                          title={`${tab.alertBadge} sinh viên vắng quá 2 buổi`}
+                          className="ml-0.5 px-1.5 py-0.2 rounded-full bg-red-600 text-white text-[10px] font-bold tabular-nums"
+                        >
+                          {tab.alertBadge}
+                        </span>
+                      )}
                       {isActive && (
                         <span className="absolute bottom-0 left-0 right-0 h-[3px] bg-[#0f6cbf] rounded-t-xs" />
                       )}
@@ -604,7 +739,7 @@ export default function GroupRoom({
                 <div className="rounded-xl border border-[#dce3ea] bg-white p-4 sm:p-5">
                   <div className="text-sm font-semibold text-[#1d2125] mb-1">Đề xuất khung giờ rảnh mới</div>
                   <p className="text-xs text-slate-500 mb-3">
-                    Thêm các phương án giờ học để thành viên cùng tích chọn. Khung giờ đông người trùng nhất sẽ tự động nổi bật để Trưởng nhóm chốt lịch.
+                    Thêm các phương án giờ học để thành viên cùng tích chọn. Hệ thống tự động cảnh báo nếu khung giờ trùng với lịch bận cá nhân của bạn.
                   </p>
 
                   <form onSubmit={handleAddSlot} className="flex flex-col sm:flex-row gap-2">
@@ -624,6 +759,25 @@ export default function GroupRoom({
                       <span>Thêm phương án</span>
                     </button>
                   </form>
+
+                  {newSlotConflict.hasConflict && (
+                    <div className="mt-2.5 p-2.5 rounded-lg bg-red-50 border border-red-300 text-[11.5px] text-red-800 space-y-0.5">
+                      <div className="font-bold flex items-center gap-1.5 text-red-900">
+                        <AlertTriangle className="w-3.5 h-3.5 text-red-600 shrink-0" />
+                        Lưu ý: Khung giờ bạn đang gõ trùng với lịch của bạn:
+                      </div>
+                      {newSlotConflict.busyConflicts.map((c, idx) => (
+                        <div key={`sb-${idx}`} className="pl-5">
+                          • Lịch bận cá nhân: {c.message}
+                        </div>
+                      ))}
+                      {newSlotConflict.groupConflicts.map((c, idx) => (
+                        <div key={`sg-${idx}`} className="pl-5">
+                          • Nhóm khác đang học: {c.message}
+                        </div>
+                      ))}
+                    </div>
+                  )}
 
                   {/* Gợi ý nhanh 1 chạm */}
                   <div className="flex flex-wrap items-center gap-1.5 mt-3">
@@ -660,12 +814,20 @@ export default function GroupRoom({
                       const isTopChoice = maxVotes > 0 && voteCount === maxVotes
                       const isOfficial =
                         groupData.schedule_text?.trim().toLowerCase() === opt.time_slot.trim().toLowerCase()
+                      const slotConflict = checkScheduleConflicts(
+                        opt.time_slot,
+                        busySchedules,
+                        allMyGroups,
+                        groupData.id
+                      )
 
                       return (
                         <div
                           key={opt.id}
                           className={`rounded-xl border p-4 transition ${
-                            isOfficial
+                            slotConflict.hasConflict
+                              ? 'border-red-300 bg-red-50/35'
+                              : isOfficial
                               ? 'border-emerald-400 bg-emerald-50/35'
                               : isTopChoice
                               ? 'border-[#0f6cbf]/60 bg-[#f6faff]'
@@ -674,9 +836,8 @@ export default function GroupRoom({
                         >
                           <div className="flex flex-col sm:flex-row sm:items-start justify-between gap-3">
                             <div className="flex items-start gap-3 min-w-0 flex-1">
-                              {/* Nút tick chọn khung giờ rảnh */}
                               <button
-                                onClick={() => handleToggleVote(opt.id)}
+                                onClick={() => handleToggleVote(opt)}
                                 title={hasVoted ? 'Bỏ chọn khung giờ này' : 'Chọn rảnh khung giờ này'}
                                 className={`w-6 h-6 rounded-md border-2 flex items-center justify-center shrink-0 mt-0.5 transition cursor-pointer ${
                                   hasVoted
@@ -702,7 +863,21 @@ export default function GroupRoom({
                                       <Sparkles className="w-3 h-3" /> Nhiều người rảnh nhất
                                     </span>
                                   )}
+                                  {slotConflict.hasConflict && (
+                                    <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full bg-red-100 border border-red-300 text-red-700 text-[11px] font-bold">
+                                      <AlertTriangle className="w-3 h-3" /> Trùng lịch bạn
+                                    </span>
+                                  )}
                                 </div>
+
+                                {slotConflict.hasConflict && (
+                                  <div className="mt-1.5 text-[11.5px] text-red-700">
+                                    {[
+                                      ...slotConflict.busyConflicts.map((c) => `Trùng lịch bận: ${c.message}`),
+                                      ...slotConflict.groupConflicts.map((c) => `Trùng nhóm: ${c.message}`),
+                                    ].join(' · ')}
+                                  </div>
+                                )}
 
                                 {/* Thanh tiến độ đồng thuận */}
                                 <div className="mt-2.5">
@@ -748,13 +923,15 @@ export default function GroupRoom({
                               </div>
                             </div>
 
-                            {/* Nút hành động: Bình chọn / Chốt lịch (Trưởng nhóm) / Xóa */}
+                            {/* Nút hành động */}
                             <div className="flex sm:flex-col items-center sm:items-end gap-1.5 shrink-0">
                               <button
-                                onClick={() => handleToggleVote(opt.id)}
+                                onClick={() => handleToggleVote(opt)}
                                 className={`px-3 py-1.5 rounded-lg border text-xs font-semibold transition cursor-pointer ${
                                   hasVoted
                                     ? 'bg-[#e8f2fc] border-[#0f6cbf] text-[#0f6cbf]'
+                                    : slotConflict.hasConflict
+                                    ? 'bg-white border-red-300 text-red-700 hover:bg-red-50'
                                     : 'bg-white border-slate-300 text-slate-700 hover:border-[#0f6cbf] hover:text-[#0f6cbf]'
                                 }`}
                               >
@@ -789,13 +966,29 @@ export default function GroupRoom({
               </div>
             )}
 
-            {/* ==================== TAB 2: THẢO LUẬN NHÓM ==================== */}
+            {/* ==================== TAB 2: ĐIỂM DANH BUỔI HỌC (VẮNG > 2 BUỔI) ==================== */}
+            {activeTab === 'attendance' && (
+              <GroupAttendanceTab
+                groupId={groupData.id}
+                creatorId={groupData.creator_id}
+                userId={userId}
+                isLeader={isLeader}
+                members={members}
+                profilesMap={profilesMap}
+                sessions={attendanceSessions}
+                records={attendanceRecords}
+                onRefresh={() => fetchRoomData(true)}
+                onKickMember={handleKickMember}
+                onToast={showToastMsg}
+              />
+            )}
+
+            {/* ==================== TAB 3: THẢO LUẬN NHÓM ==================== */}
             {activeTab === 'chat' && (
               <div className="rounded-xl border border-[#dce3ea] bg-white overflow-hidden flex flex-col h-[520px] animate-fade-in">
-                {/* Thanh tiêu đề khung thảo luận */}
                 <div className="px-4 py-3 border-b border-slate-200 bg-slate-50/70 flex items-center justify-between">
                   <div className="text-xs text-slate-600">
-                    Trao đổi bài tập, chia phần ôn thi và đặt câu hỏi cho khóa trên trong nhóm.
+                    Trao đổi bài tập, chia phần ôn thi và đặt câu hỏi cho Mentor trong nhóm.
                   </div>
                   <button
                     onClick={() => fetchRoomData(true)}
@@ -806,7 +999,6 @@ export default function GroupRoom({
                   </button>
                 </div>
 
-                {/* Danh sách tin nhắn */}
                 <div className="flex-1 overflow-y-auto p-4 space-y-4 bg-[#fafcfe]">
                   {messages.length === 0 ? (
                     <div className="h-full flex flex-col items-center justify-center text-center text-slate-500">
@@ -840,16 +1032,20 @@ export default function GroupRoom({
                           </div>
 
                           <div className={`max-w-[78%] flex flex-col ${isMe ? 'items-end' : 'items-start'}`}>
-                            <div className={`flex flex-wrap items-center gap-1.5 mb-1 text-[11px] ${isMe ? 'justify-end' : ''}`}>
+                            <div
+                              className={`flex flex-wrap items-center gap-1.5 mb-1 text-[11px] ${
+                                isMe ? 'justify-end' : ''
+                              }`}
+                            >
                               <span className="font-semibold text-slate-700">
                                 {isMe ? 'Bạn' : sender?.full_name || 'Sinh viên'}
                               </span>
                               {sender?.is_senior && (
                                 <span className="px-1.5 py-0.2 rounded bg-amber-100 border border-amber-300 text-amber-800 text-[10px] font-bold">
-                                  Tiền bối · {sender.cohort}
+                                  Mentor · {sender.cohort}
                                 </span>
                               )}
-                              {senderIsLeader && (
+                              {senderIsLeader && !sender?.is_senior && (
                                 <span className="px-1.5 py-0.2 rounded bg-blue-50 border border-blue-200 text-[#0f6cbf] text-[10px] font-semibold">
                                   Trưởng nhóm
                                 </span>
@@ -886,8 +1082,10 @@ export default function GroupRoom({
                   <div ref={messagesEndRef} />
                 </div>
 
-                {/* Khung soạn tin nhắn */}
-                <form onSubmit={handleSendMessage} className="p-3 border-t border-slate-200 bg-white flex items-end gap-2">
+                <form
+                  onSubmit={handleSendMessage}
+                  className="p-3 border-t border-slate-200 bg-white flex items-end gap-2"
+                >
                   <textarea
                     rows="1"
                     value={newMessage}
@@ -913,80 +1111,19 @@ export default function GroupRoom({
               </div>
             )}
 
-            {/* ==================== TAB 3: TÀI LIỆU RIÊNG CỦA NHÓM ==================== */}
+            {/* ==================== TAB 4: TÀI LIỆU NHÓM & DUYỆT PUBLIC >= 60% ==================== */}
             {activeTab === 'resources' && (
-              <div className="space-y-4 animate-fade-in">
-                <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
-                  <p className="text-xs text-slate-500">
-                    Lưu tập trung link Google Drive, đề cương, slide và bài giải chung của nhóm.
-                  </p>
-                  <button
-                    onClick={() => {
-                      setFormError('')
-                      setShowResourceModal(true)
-                    }}
-                    className="self-start sm:self-center inline-flex items-center gap-1.5 px-3.5 py-2 rounded-lg bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-semibold cursor-pointer shrink-0 transition"
-                  >
-                    <Plus className="w-3.5 h-3.5" /> Thêm tài liệu nhóm
-                  </button>
-                </div>
-
-                {resources.length === 0 ? (
-                  <div className="py-10 px-4 rounded-xl border border-dashed border-slate-300 bg-slate-50/50 text-center">
-                    <FileText className="w-7 h-7 text-emerald-600 mx-auto mb-2 opacity-75" />
-                    <p className="text-sm font-medium text-slate-700">Nhóm chưa có tài liệu chung nào.</p>
-                    <p className="text-xs text-slate-500 mt-1">
-                      Dán link thư mục Google Drive, Notion ghi chú hoặc GitHub bài tập để mọi người cùng học.
-                    </p>
-                  </div>
-                ) : (
-                  <div className="divide-y divide-[#eaedf0] border border-[#dce3ea] rounded-xl overflow-hidden bg-white">
-                    {resources.map((res) => {
-                      const uploader = profilesMap[res.uploader_id]
-                      return (
-                        <div
-                          key={res.id}
-                          className="px-4 py-3.5 hover:bg-[#f8fbff] transition flex items-center justify-between gap-3 group"
-                        >
-                          <div className="flex items-center gap-3 min-w-0">
-                            <div className="w-9 h-9 rounded-lg bg-[#eef5fc] border border-[#d1e3f8] text-[#0f6cbf] flex items-center justify-center shrink-0">
-                              <FileText className="w-4 h-4" />
-                            </div>
-                            <div className="min-w-0">
-                              <a
-                                href={res.url}
-                                target="_blank"
-                                rel="noopener noreferrer"
-                                className="text-[13.5px] font-medium text-[#0f6cbf] group-hover:underline inline-flex items-center gap-1.5 break-all"
-                              >
-                                <span>{res.title}</span>
-                                <ExternalLink className="w-3.5 h-3.5 shrink-0 opacity-75" />
-                              </a>
-                              <div className="flex flex-wrap items-center gap-x-2 gap-y-1 mt-1 text-[11.5px] text-slate-500">
-                                <span className="px-2 py-0.5 rounded bg-slate-100 border border-slate-200 text-slate-700 font-medium">
-                                  {res.tag}
-                                </span>
-                                <span>{uploader?.full_name || 'Sinh viên'}</span>
-                                <span>· {formatShortDate(res.created_at)}</span>
-                              </div>
-                            </div>
-                          </div>
-
-                          {res.uploader_id === userId && (
-                            <button
-                              onClick={() => handleDeleteResource(res.id)}
-                              title="Xóa tài liệu"
-                              className="p-1.5 rounded-lg text-slate-400 hover:text-red-600 hover:bg-red-50 transition cursor-pointer shrink-0"
-                            >
-                              <Trash2 className="w-4 h-4" />
-                            </button>
-                          )}
-                        </div>
-                      )
-                    })}
-                  </div>
-                )}
-              </div>
+              <GroupResourcesTab
+                courseId={course.id}
+                groupId={groupData.id}
+                userId={userId}
+                members={members}
+                profilesMap={profilesMap}
+                resources={resources}
+                resourceVotes={resourceVotes}
+                onRefresh={() => fetchRoomData(true)}
+                onToast={showToastMsg}
+              />
             )}
           </div>
 
@@ -1000,31 +1137,47 @@ export default function GroupRoom({
                   Thành viên nhóm
                 </span>
                 <span className="text-xs font-semibold text-slate-600 tabular-nums">
-                  {members.length}/{groupData.max_members}
+                  {studentMembers.length}/{groupData.max_members} SV
                 </span>
               </div>
 
-              <div className="px-4 pt-3 pb-1">
+              <div className="px-4 pt-3 pb-2 border-b border-slate-100">
                 <div className="h-1.5 w-full rounded-full bg-slate-200 overflow-hidden">
                   <div
                     className={`h-full rounded-full ${
-                      members.length >= groupData.max_members ? 'bg-red-500' : 'bg-[#0f6cbf]'
+                      studentMembers.length >= groupData.max_members ? 'bg-red-500' : 'bg-[#0f6cbf]'
                     }`}
                     style={{ width: `${memberRatio}%` }}
                   />
                 </div>
+                {mentorMembers.length > 0 && (
+                  <div className="text-[11px] text-amber-700 mt-1.5">
+                    +{mentorMembers.length} Mentor hỗ trợ (không tính vào sức chứa)
+                  </div>
+                )}
               </div>
 
-              <div className="divide-y divide-slate-100 px-4 py-2">
-                {members.map((m) => {
+              <div className="divide-y divide-slate-100 px-4 py-1 max-h-[420px] overflow-y-auto">
+                {sortedMembers.map((m) => {
                   const mp = profilesMap[m.user_id]
                   const memberIsLeader = m.user_id === groupData.creator_id
+                  const memberIsMentor = m.role === 'mentor' || Boolean(mp?.is_senior)
+                  const absents = absentCountByUser[m.user_id] || 0
+                  const isFlagged = !memberIsLeader && !memberIsMentor && absents > 2
+
                   return (
-                    <div key={m.user_id} className="py-2.5 flex items-center justify-between gap-2.5">
+                    <div
+                      key={m.user_id}
+                      className={`py-2.5 flex items-center justify-between gap-2 ${
+                        isFlagged ? 'bg-red-50/50 -mx-4 px-4' : ''
+                      }`}
+                    >
                       <div className="flex items-center gap-2.5 min-w-0">
                         <div
                           className={`w-8 h-8 rounded-full text-xs font-bold flex items-center justify-center shrink-0 ${
-                            mp?.is_senior
+                            isFlagged
+                              ? 'bg-red-100 text-red-800 border border-red-300'
+                              : memberIsMentor
                               ? 'bg-amber-100 text-amber-800 border border-amber-300'
                               : 'bg-[#e8f2fc] text-[#0f6cbf] border border-[#cfe2f7]'
                           }`}
@@ -1033,31 +1186,47 @@ export default function GroupRoom({
                         </div>
                         <div className="min-w-0">
                           <div className="text-[13px] font-semibold text-slate-800 truncate flex items-center gap-1.5">
-                            <span>{mp?.full_name || 'Sinh viên'}</span>
-                            {m.user_id === userId && <span className="text-[11px] font-normal text-slate-400">(Bạn)</span>}
+                            <span className="truncate">{mp?.full_name || 'Sinh viên'}</span>
+                            {m.user_id === userId && (
+                              <span className="text-[11px] font-normal text-slate-400 shrink-0">(Bạn)</span>
+                            )}
                           </div>
                           <div className="text-[11px] text-slate-500 truncate">
-                            {mp?.cohort || 'K26'} · {mp?.major || 'CNTT'}
+                            {mp?.mssv ? <span className="font-mono">{mp.mssv} · </span> : null}
+                            {mp?.cohort || 'K26'}
+                            {mp?.class_name ? ` · ${mp.class_name}` : ''}
                           </div>
                         </div>
                       </div>
 
                       <div className="flex flex-col items-end gap-1 shrink-0">
-                        {memberIsLeader && (
+                        {memberIsMentor ? (
+                          <span className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded bg-amber-50 border border-amber-300 text-amber-800 text-[10px] font-semibold">
+                            <Award className="w-2.5 h-2.5" /> Mentor
+                          </span>
+                        ) : memberIsLeader ? (
                           <span className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded bg-blue-50 border border-blue-200 text-[#0f6cbf] text-[10px] font-semibold">
                             <Crown className="w-2.5 h-2.5" /> Trưởng nhóm
                           </span>
-                        )}
-                        {mp?.is_senior ? (
-                          <span className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded bg-amber-50 border border-amber-300 text-amber-800 text-[10px] font-semibold">
-                            <Award className="w-2.5 h-2.5" /> Khóa trên
-                          </span>
-                        ) : (
-                          !memberIsLeader && (
-                            <span className="inline-flex items-center gap-1 text-[10px] text-slate-400">
-                              <GraduationCap className="w-3 h-3" /> Thành viên
+                        ) : isFlagged ? (
+                          <div className="flex items-center gap-1">
+                            <span className="inline-flex items-center gap-0.5 px-1.5 py-0.5 rounded bg-red-100 border border-red-300 text-red-700 text-[10px] font-bold">
+                              <AlertTriangle className="w-2.5 h-2.5" /> Vắng {absents}
                             </span>
-                          )
+                            {isLeader && (
+                              <button
+                                onClick={() => handleKickMember(m.user_id, mp?.full_name)}
+                                title="Mời rời nhóm (vắng > 2 buổi)"
+                                className="p-1 rounded bg-red-600 hover:bg-red-700 text-white cursor-pointer transition"
+                              >
+                                <UserX className="w-3 h-3" />
+                              </button>
+                            )}
+                          </div>
+                        ) : (
+                          <span className="inline-flex items-center gap-1 text-[10px] text-slate-400">
+                            <GraduationCap className="w-3 h-3" /> Thành viên
+                          </span>
                         )}
                       </div>
                     </div>
@@ -1069,16 +1238,23 @@ export default function GroupRoom({
             {/* Block 2: Mô tả cách học & Quản trị nhóm */}
             <div className="rounded-xl border border-[#dce3ea] bg-white overflow-hidden">
               <div className="px-4 py-3 border-b border-slate-200 bg-slate-50/70 font-semibold text-sm text-[#1d2125]">
-                Thông tin hoạt động
+                Thông tin &amp; Quy tắc nhóm
               </div>
               <div className="p-4 space-y-3 text-xs text-slate-600 leading-relaxed">
                 <p>
-                  {groupData.description || 'Nhóm cùng ôn tập kiến thức trọng tâm, giải bài tập và chia sẻ góc nhìn trước các kỳ thi.'}
+                  {groupData.description ||
+                    'Nhóm cùng ôn tập kiến thức trọng tâm, giải bài tập và chia sẻ góc nhìn trước các kỳ thi.'}
                 </p>
+
+                <ul className="space-y-1 text-[11.5px] text-slate-500 pt-2 border-t border-slate-100">
+                  <li>• Sức chứa tối đa {groupData.max_members} SV (không tính Mentor).</li>
+                  <li>• Vắng không phép quá 2 buổi sẽ bị cảnh báo / mời rời nhóm.</li>
+                  <li>• Tài liệu nhóm tự động Public khi ≥ 60% thành viên đồng ý.</li>
+                </ul>
 
                 {isLeader && (
                   <div className="pt-3 border-t border-slate-100 flex items-center justify-between">
-                    <span className="text-[11px] text-slate-400">Quyền Trưởng nhóm</span>
+                    <span className="text-[11px] text-slate-400">Quyền quản lý nhóm</span>
                     <button
                       onClick={handleDeleteGroup}
                       className="inline-flex items-center gap-1 text-xs font-medium text-red-600 hover:underline cursor-pointer"
@@ -1093,98 +1269,7 @@ export default function GroupRoom({
         </div>
       )}
 
-      {/* MODAL 1: THÊM TÀI LIỆU RIÊNG CỦA NHÓM */}
-      {showResourceModal && (
-        <div
-          onClick={() => setShowResourceModal(false)}
-          className="fixed inset-0 bg-slate-900/45 backdrop-blur-[2px] flex items-center justify-center p-4 z-50"
-        >
-          <div
-            onClick={(e) => e.stopPropagation()}
-            className="bg-white border border-slate-200 rounded-2xl shadow-2xl w-full max-w-md p-6 animate-fade-in"
-          >
-            <div className="flex items-center justify-between pb-3 mb-4 border-b border-slate-200">
-              <h2 className="text-base font-bold text-slate-900">Thêm tài liệu vào nhóm</h2>
-              <button onClick={() => setShowResourceModal(false)} className="text-slate-400 hover:text-slate-700 cursor-pointer">
-                <X className="w-5 h-5" />
-              </button>
-            </div>
-
-            {formError && (
-              <div className="mb-3 p-2.5 rounded-lg bg-red-50 border border-red-200 text-red-700 text-xs">{formError}</div>
-            )}
-
-            <form onSubmit={handleAddGroupResource} className="space-y-3.5">
-              <div>
-                <label className="block text-xs font-semibold text-slate-700 mb-1">Tên tài liệu</label>
-                <input
-                  type="text"
-                  required
-                  placeholder="VD: Đề cương giải bài tập Chương 3 nhóm mình"
-                  value={resourceForm.title}
-                  onChange={(e) => setResourceForm({ ...resourceForm, title: e.target.value })}
-                  className="w-full px-3 py-2 border border-slate-300 rounded-lg text-sm focus:outline-none focus:border-[#0f6cbf]"
-                />
-              </div>
-
-              <div>
-                <label className="block text-xs font-semibold text-slate-700 mb-1">Đường dẫn (Drive / GitHub / Notion)</label>
-                <input
-                  type="text"
-                  required
-                  placeholder="https://drive.google.com/..."
-                  value={resourceForm.url}
-                  onChange={(e) => setResourceForm({ ...resourceForm, url: e.target.value })}
-                  className="w-full px-3 py-2 border border-slate-300 rounded-lg text-sm focus:outline-none focus:border-[#0f6cbf]"
-                />
-              </div>
-
-              <div className="grid grid-cols-2 gap-3">
-                <div>
-                  <label className="block text-xs font-semibold text-slate-700 mb-1">Phân loại</label>
-                  <select
-                    value={resourceForm.tag}
-                    onChange={(e) => setResourceForm({ ...resourceForm, tag: e.target.value })}
-                    className="w-full px-2.5 py-2 border border-slate-300 rounded-lg text-sm bg-white"
-                  >
-                    {RESOURCE_TAGS.map((t) => (
-                      <option key={t} value={t}>{t}</option>
-                    ))}
-                  </select>
-                </div>
-                <div>
-                  <label className="block text-xs font-semibold text-slate-700 mb-1">Học kỳ</label>
-                  <input
-                    type="text"
-                    value={resourceForm.semester}
-                    onChange={(e) => setResourceForm({ ...resourceForm, semester: e.target.value })}
-                    className="w-full px-3 py-2 border border-slate-300 rounded-lg text-sm"
-                  />
-                </div>
-              </div>
-
-              <div className="flex justify-end gap-2 pt-3 border-t border-slate-100">
-                <button
-                  type="button"
-                  onClick={() => setShowResourceModal(false)}
-                  className="px-4 py-2 rounded-lg border border-slate-300 text-xs font-semibold text-slate-700 cursor-pointer"
-                >
-                  Hủy
-                </button>
-                <button
-                  type="submit"
-                  disabled={submittingRes}
-                  className="px-4 py-2 rounded-lg bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-semibold cursor-pointer"
-                >
-                  {submittingRes ? 'Đang lưu...' : 'Lưu tài liệu'}
-                </button>
-              </div>
-            </form>
-          </div>
-        </div>
-      )}
-
-      {/* MODAL 2: TRƯỞNG NHÓM CHỈNH SỬA LỊCH & LINK PHÒNG HỌP */}
+      {/* MODAL CHỈNH SỬA LỊCH & LINK PHÒNG HỌP (MENTOR / TRƯỞNG NHÓM) */}
       {showEditModal && (
         <div
           onClick={() => setShowEditModal(false)}
@@ -1196,13 +1281,18 @@ export default function GroupRoom({
           >
             <div className="flex items-center justify-between pb-3 mb-4 border-b border-slate-200">
               <h2 className="text-base font-bold text-slate-900">Cập nhật lịch học &amp; phòng họp</h2>
-              <button onClick={() => setShowEditModal(false)} className="text-slate-400 hover:text-slate-700 cursor-pointer">
+              <button
+                onClick={() => setShowEditModal(false)}
+                className="text-slate-400 hover:text-slate-700 cursor-pointer"
+              >
                 <X className="w-5 h-5" />
               </button>
             </div>
 
             {formError && (
-              <div className="mb-3 p-2.5 rounded-lg bg-red-50 border border-red-200 text-red-700 text-xs">{formError}</div>
+              <div className="mb-3 p-2.5 rounded-lg bg-red-50 border border-red-200 text-red-700 text-xs">
+                {formError}
+              </div>
             )}
 
             <form onSubmit={handleSaveEdit} className="space-y-3.5">
@@ -1213,7 +1303,7 @@ export default function GroupRoom({
                   required
                   value={editForm.schedule_text}
                   onChange={(e) => setEditForm({ ...editForm, schedule_text: e.target.value })}
-                  placeholder="VD: Thứ 3 & Thứ 5, 20:00 - 21:30"
+                  placeholder="VD: Thứ 2, 19:00 - 21:00"
                   className="w-full px-3 py-2 border border-slate-300 rounded-lg text-sm focus:outline-none focus:border-[#0f6cbf]"
                 />
               </div>
@@ -1232,7 +1322,9 @@ export default function GroupRoom({
               </div>
 
               <div>
-                <label className="block text-xs font-semibold text-slate-700 mb-1">Link Google Meet / Discord hoặc Địa điểm</label>
+                <label className="block text-xs font-semibold text-slate-700 mb-1">
+                  Link Google Meet / Discord hoặc Địa điểm
+                </label>
                 <input
                   type="text"
                   value={editForm.meeting_link}

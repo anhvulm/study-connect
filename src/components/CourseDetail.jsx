@@ -1,5 +1,6 @@
-import { useEffect, useState } from 'react'
+import { useEffect, useMemo, useState } from 'react'
 import { supabase } from '../supabaseClient'
+import { WEEKDAYS, checkScheduleConflicts } from '../utils/scheduleConflict'
 import {
   Award,
   GraduationCap,
@@ -18,13 +19,19 @@ import {
   UserPlus,
   UserMinus,
   ArrowRight,
-  Clock,
   CheckCircle2,
   Compass,
   Sparkles,
   Search,
   SlidersHorizontal,
   Info,
+  UserCheck,
+  BookmarkPlus,
+  BookmarkCheck,
+  Lock,
+  ShieldCheck,
+  Building2,
+  AlertTriangle,
 } from 'lucide-react'
 
 const GOALS = ['Ôn tập định kỳ', 'Qua môn', 'Săn điểm cao', 'Ôn gấp trước thi']
@@ -35,6 +42,20 @@ function normalizeUrl(rawUrl) {
   const trimmed = rawUrl.trim()
   if (!trimmed) return ''
   return /^https?:\/\//i.test(trimmed) ? trimmed : `https://${trimmed}`
+}
+
+// Giữ nguyên địa điểm text khi học Offline, chỉ gắn https:// khi là đường dẫn web
+function normalizeMeetingLink(raw, format) {
+  const trimmed = raw.trim()
+  if (!trimmed) return ''
+  if (format === 'Offline' && !/^https?:\/\//i.test(trimmed)) {
+    return trimmed
+  }
+  if (/^https?:\/\//i.test(trimmed)) return trimmed
+  if (!trimmed.includes(' ') && trimmed.includes('.')) {
+    return `https://${trimmed}`
+  }
+  return trimmed
 }
 
 function getInitials(name) {
@@ -70,7 +91,18 @@ function CourseSkeleton() {
   )
 }
 
-export default function CourseDetail({ course, session, profile, onBack, onSelectGroup }) {
+export default function CourseDetail({
+  course,
+  session,
+  profile,
+  isEnrolled = false,
+  enrollment = null,
+  busySchedules = [],
+  allMyGroups = [],
+  onToggleEnroll,
+  onBack,
+  onSelectGroup,
+}) {
   const [loading, setLoading] = useState(true)
   const [profilesMap, setProfilesMap] = useState({})
   const [tips, setTips] = useState([])
@@ -78,23 +110,31 @@ export default function CourseDetail({ course, session, profile, onBack, onSelec
   const [groups, setGroups] = useState([])
   const [members, setMembers] = useState([])
   const [resources, setResources] = useState([])
+  const [courseEnrollments, setCourseEnrollments] = useState([])
 
-  // 5 Tab ngang chuẩn Moodle 4.x: 'course' | 'tips' | 'groups' | 'resources' | 'participants'
+  // Chọn giảng viên lớp đang học của sinh viên
+  const [selectedLecturer, setSelectedLecturer] = useState(enrollment?.selected_lecturer || '')
+  const [savingLecturer, setSavingLecturer] = useState(false)
+  const [actionMsg, setActionMsg] = useState(null) // { type: 'info' | 'warn', text: string }
+
+  // 5 Tab ngang chuẩn Moodle 4.x
   const [activeTab, setActiveTab] = useState('course')
 
   // Đóng/mở từng phân khu trong tab "Khóa học"
   const [openSections, setOpenSections] = useState({
     overview: true,
+    syllabus: true,
     tips: true,
     groups: true,
     resources: true,
   })
 
   // Bộ lọc & tìm kiếm chuyên sâu
-  const [tipSort, setTipSort] = useState('popular') // 'popular' | 'newest'
+  const [tipSort, setTipSort] = useState('popular')
   const [goalFilter, setGoalFilter] = useState('Tất cả')
   const [formatFilter, setFormatFilter] = useState('Tất cả')
   const [onlyAvailable, setOnlyAvailable] = useState(false)
+  const [onlyNoConflict, setOnlyNoConflict] = useState(false)
   const [groupSearch, setGroupSearch] = useState('')
   const [tagFilter, setTagFilter] = useState('Tất cả')
   const [resourceSearch, setResourceSearch] = useState('')
@@ -117,9 +157,12 @@ export default function CourseDetail({ course, session, profile, onBack, onSelec
     description: '',
     goal: 'Ôn tập định kỳ',
     format: 'Online',
-    schedule_text: '',
+    day_of_week: 2,
+    start_time: '19:00',
+    end_time: '21:00',
+    schedule_text: 'Thứ 2, 19:00 - 21:00',
     meeting_link: '',
-    max_members: 6,
+    max_members: profile?.is_senior ? 80 : 12,
   })
 
   const [resourceForm, setResourceForm] = useState({
@@ -130,6 +173,24 @@ export default function CourseDetail({ course, session, profile, onBack, onSelec
   })
 
   const userId = session.user.id
+  const lecturers = Array.isArray(course.lecturers) ? course.lecturers : []
+  const chapters = Array.isArray(course.chapters) ? course.chapters : []
+
+  // Kiểm tra xung đột lịch theo thời gian thực ngay khi chọn Thứ/Giờ trong form Tạo nhóm mới
+  const newGroupConflict = useMemo(
+    () => checkScheduleConflicts(groupForm, busySchedules, allMyGroups),
+    [groupForm, busySchedules, allMyGroups]
+  )
+
+  useEffect(() => {
+    setSelectedLecturer(enrollment?.selected_lecturer || lecturers[0] || '')
+  }, [enrollment?.selected_lecturer, course.id])
+
+  useEffect(() => {
+    if (!actionMsg) return
+    const timer = setTimeout(() => setActionMsg(null), 3500)
+    return () => clearTimeout(timer)
+  }, [actionMsg])
 
   // Hỗ trợ phím Esc để đóng nhanh hộp thoại
   useEffect(() => {
@@ -152,13 +213,17 @@ export default function CourseDetail({ course, session, profile, onBack, onSelec
       { data: groupsData },
       { data: membersData },
       { data: resourcesData },
+      { data: enrollmentsData },
     ] = await Promise.all([
-      supabase.from('profiles').select('id, full_name, cohort, is_senior, major'),
+      supabase
+        .from('profiles')
+        .select('id, full_name, cohort, is_senior, major, mssv, class_name, support_course_code'),
       supabase.from('senior_tips').select('*').eq('course_id', course.id).order('created_at', { ascending: false }),
       supabase.from('tip_upvotes').select('*'),
       supabase.from('study_groups').select('*').eq('course_id', course.id).order('created_at', { ascending: false }),
       supabase.from('group_members').select('*'),
       supabase.from('resources').select('*').eq('course_id', course.id).order('created_at', { ascending: false }),
+      supabase.from('course_enrollments').select('*').eq('course_id', course.id),
     ])
 
     const map = {}
@@ -171,7 +236,8 @@ export default function CourseDetail({ course, session, profile, onBack, onSelec
     setUpvotes(upvotesData || [])
     setGroups(groupsData || [])
     setMembers(membersData || [])
-    setResources(resourcesData || [])
+    setResources((resourcesData || []).filter((r) => r.is_public !== false))
+    setCourseEnrollments(enrollmentsData || [])
     setLoading(false)
   }
 
@@ -184,11 +250,59 @@ export default function CourseDetail({ course, session, profile, onBack, onSelec
   const allExpanded = Object.values(openSections).every(Boolean)
   const handleToggleAll = () => {
     const next = !allExpanded
-    setOpenSections({ overview: next, tips: next, groups: next, resources: next })
+    setOpenSections({
+      overview: next,
+      syllabus: next,
+      tips: next,
+      groups: next,
+      resources: next,
+    })
   }
 
   const toggleSection = (key) => {
     setOpenSections((prev) => ({ ...prev, [key]: !prev[key] }))
+  }
+
+  // Cập nhật Giảng viên lớp đang học trong course_enrollments
+  const handleChangeLecturer = async (lecturerName) => {
+    setSelectedLecturer(lecturerName)
+    if (!isEnrolled) return
+    setSavingLecturer(true)
+    const { error } = await supabase
+      .from('course_enrollments')
+      .update({ selected_lecturer: lecturerName })
+      .eq('user_id', userId)
+      .eq('course_id', course.id)
+
+    setSavingLecturer(false)
+    if (!error) {
+      setActionMsg({ type: 'info', text: `Đã cập nhật giảng viên lớp bạn theo học: ${lecturerName}` })
+      fetchCourseData()
+    }
+  }
+
+  // Đồng bộ nhanh Thứ + giờ bắt đầu/kết thúc vào ô schedule_text trong form Tạo nhóm
+  const updateScheduleFields = (patch) => {
+    setGroupForm((prev) => {
+      const next = { ...prev, ...patch }
+      const dayLabel = WEEKDAYS.find((d) => d.value === Number(next.day_of_week))?.label || 'Thứ 2'
+      return {
+        ...next,
+        schedule_text: `${dayLabel}, ${next.start_time} - ${next.end_time}`,
+      }
+    })
+  }
+
+  const openCreateGroupModal = () => {
+    if (!isEnrolled) {
+      setActionMsg({
+        type: 'warn',
+        text: 'Bạn cần bấm "Đăng ký học phần" trước khi tạo hoặc tham gia nhóm ôn tập của môn này.',
+      })
+      return
+    }
+    setFormError('')
+    setShowGroupModal(true)
   }
 
   // --- HÀNH ĐỘNG DỮ LIỆU ---
@@ -236,8 +350,26 @@ export default function CourseDetail({ course, session, profile, onBack, onSelec
 
   const handleCreateGroup = async (e) => {
     e.preventDefault()
+    if (!isEnrolled) {
+      setFormError('Bạn phải đăng ký học phần này trước khi tạo nhóm.')
+      return
+    }
+
+    if (newGroupConflict.hasConflict) {
+      const reasons = [
+        ...newGroupConflict.busyConflicts.map((c) => `• Lịch bận cá nhân: ${c.message}`),
+        ...newGroupConflict.groupConflicts.map((c) => `• Trùng nhóm đang học: ${c.message}`),
+      ].join('\n')
+      const proceed = window.confirm(
+        `Khung giờ bạn chọn đang bị trùng lịch:\n${reasons}\n\nBạn vẫn muốn tạo nhóm với khung giờ này chứ?`
+      )
+      if (!proceed) return
+    }
+
     setFormError('')
     setSubmitting(true)
+
+    const maxCap = Math.min(80, Math.max(2, Number(groupForm.max_members) || 12))
 
     const { data: createdGroup, error } = await supabase
       .from('study_groups')
@@ -249,9 +381,12 @@ export default function CourseDetail({ course, session, profile, onBack, onSelec
           description: groupForm.description.trim(),
           goal: groupForm.goal,
           format: groupForm.format,
+          day_of_week: Number(groupForm.day_of_week) || 2,
+          start_time: groupForm.start_time,
+          end_time: groupForm.end_time,
           schedule_text: groupForm.schedule_text.trim(),
-          meeting_link: normalizeUrl(groupForm.meeting_link),
-          max_members: Number(groupForm.max_members) || 6,
+          meeting_link: normalizeMeetingLink(groupForm.meeting_link, groupForm.format),
+          max_members: maxCap,
           status: 'Đang mở',
         },
       ])
@@ -265,7 +400,12 @@ export default function CourseDetail({ course, session, profile, onBack, onSelec
     }
 
     await supabase.from('group_members').insert([
-      { group_id: createdGroup.id, user_id: userId, role: 'leader' },
+      {
+        group_id: createdGroup.id,
+        user_id: userId,
+        role: profile?.is_senior ? 'mentor' : 'leader',
+        status: 'ACCEPTED',
+      },
     ])
 
     setSubmitting(false)
@@ -274,21 +414,62 @@ export default function CourseDetail({ course, session, profile, onBack, onSelec
       description: '',
       goal: 'Ôn tập định kỳ',
       format: 'Online',
-      schedule_text: '',
+      day_of_week: 2,
+      start_time: '19:00',
+      end_time: '21:00',
+      schedule_text: 'Thứ 2, 19:00 - 21:00',
       meeting_link: '',
-      max_members: 6,
+      max_members: profile?.is_senior ? 80 : 12,
     })
     setShowGroupModal(false)
+    setActionMsg({ type: 'info', text: 'Đã tạo nhóm ôn tập mới thành công!' })
     fetchCourseData()
   }
 
   const handleJoinGroup = async (group) => {
-    const currentCount = members.filter((m) => m.group_id === group.id).length
-    if (currentCount >= group.max_members) return
+    if (!isEnrolled) {
+      setActionMsg({
+        type: 'warn',
+        text: 'Quy định: Sinh viên chỉ được đăng ký nhóm thuộc môn đang học. Hãy bấm "Đăng ký học phần" ở đầu trang.',
+      })
+      return
+    }
+
+    const groupMembers = members.filter((m) => m.group_id === group.id)
+    const studentCount = groupMembers.filter((m) => m.role !== 'mentor').length
+    const isMentorJoining = Boolean(profile?.is_senior)
+
+    // Mentor không tính vào sức chứa tối đa của nhóm
+    if (!isMentorJoining && studentCount >= group.max_members) {
+      setActionMsg({ type: 'warn', text: 'Nhóm đã đạt sức chứa sinh viên tối đa.' })
+      return
+    }
+
+    // Cảnh báo xung đột lịch bận hoặc trùng giờ với nhóm khác trước khi cho đăng ký
+    const conflict = checkScheduleConflicts(group, busySchedules, allMyGroups, group.id)
+    if (conflict.hasConflict) {
+      const reasons = [
+        ...conflict.busyConflicts.map((c) => `• Trùng lịch bận cá nhân: ${c.message}`),
+        ...conflict.groupConflicts.map((c) => `• Trùng nhóm đang tham gia: ${c.message}`),
+      ].join('\n')
+      const confirmed = window.confirm(
+        `Cảnh báo xung đột lịch học với nhóm "${group.name}":\n${reasons}\n\nBạn vẫn muốn đăng ký tham gia nhóm này chứ?`
+      )
+      if (!confirmed) return
+    }
+
     const { error } = await supabase.from('group_members').insert([
-      { group_id: group.id, user_id: userId, role: 'member' },
+      {
+        group_id: group.id,
+        user_id: userId,
+        role: isMentorJoining ? 'mentor' : 'member',
+        status: 'ACCEPTED',
+      },
     ])
-    if (!error) fetchCourseData()
+    if (!error) {
+      setActionMsg({ type: 'info', text: `Bạn đã tham gia nhóm "${group.name}".` })
+      fetchCourseData()
+    }
   }
 
   const handleLeaveGroup = async (groupId) => {
@@ -298,7 +479,7 @@ export default function CourseDetail({ course, session, profile, onBack, onSelec
   }
 
   const handleDeleteGroup = async (groupId) => {
-    if (!window.confirm('Xóa nhóm sẽ xóa toàn bộ lịch học và thảo luận của nhóm. Tiếp tục?')) return
+    if (!window.confirm('Xóa nhóm sẽ xóa toàn bộ lịch học, điểm danh và thảo luận của nhóm. Tiếp tục?')) return
     await supabase.from('study_groups').delete().eq('id', groupId)
     fetchCourseData()
   }
@@ -316,6 +497,7 @@ export default function CourseDetail({ course, session, profile, onBack, onSelec
         url: normalizeUrl(resourceForm.url),
         tag: resourceForm.tag,
         semester: resourceForm.semester.trim() || 'HK1 2026-2027',
+        is_public: true,
       },
     ])
 
@@ -348,14 +530,21 @@ export default function CourseDetail({ course, session, profile, onBack, onSelec
 
   const filteredGroups = groups.filter((g) => {
     const groupMembers = members.filter((m) => m.group_id === g.id)
-    const isFull = groupMembers.length >= g.max_members
+    const studentCount = groupMembers.filter((m) => m.role !== 'mentor').length
+    const isFull = studentCount >= g.max_members
+
     if (goalFilter !== 'Tất cả' && g.goal !== goalFilter) return false
     if (formatFilter !== 'Tất cả' && g.format !== formatFilter) return false
     if (onlyAvailable && isFull) return false
+    if (onlyNoConflict) {
+      const conflict = checkScheduleConflicts(g, busySchedules, allMyGroups, g.id)
+      if (conflict.hasConflict) return false
+    }
     if (groupSearch.trim()) {
       const q = groupSearch.toLowerCase()
       const match =
         g.name.toLowerCase().includes(q) ||
+        (g.group_code || '').toLowerCase().includes(q) ||
         (g.description || '').toLowerCase().includes(q) ||
         g.schedule_text.toLowerCase().includes(q)
       if (!match) return false
@@ -374,8 +563,13 @@ export default function CourseDetail({ course, session, profile, onBack, onSelec
     return true
   })
 
-  // Danh sách thành viên tích cực trong môn học (cho tab "Thành viên")
+  const enrolledByUserId = {}
+  courseEnrollments.forEach((e) => {
+    enrolledByUserId[e.user_id] = e
+  })
+
   const participantIds = new Set([userId])
+  courseEnrollments.forEach((e) => participantIds.add(e.user_id))
   members.forEach((m) => {
     if (courseGroupIds.has(m.group_id)) participantIds.add(m.user_id)
   })
@@ -385,9 +579,12 @@ export default function CourseDetail({ course, session, profile, onBack, onSelec
   const participants = Array.from(participantIds)
     .map((id) => profilesMap[id])
     .filter(Boolean)
-    .sort((a, b) => Number(b.is_senior) - Number(a.is_senior))
+    .sort((a, b) => {
+      if (Number(b.is_senior) !== Number(a.is_senior)) return Number(b.is_senior) - Number(a.is_senior)
+      return (a.mssv || a.full_name || '').localeCompare(b.mssv || b.full_name || '', 'vi')
+    })
 
-  // --- CÁC KHỐI HIỂN THỊ DÙNG CHUNG (TÁI SỬ DỤNG GIỮA TAB "KHÓA HỌC" VÀ CÁC TAB CHUYÊN SÂU) ---
+  // --- CÁC KHỐI HIỂN THỊ DÙNG CHUNG ---
   const renderTipList = (list) => {
     if (list.length === 0) {
       return (
@@ -396,8 +593,8 @@ export default function CourseDetail({ course, session, profile, onBack, onSelec
           <p className="text-sm font-medium text-slate-700">Chưa có bài chia sẻ kinh nghiệm nào cho môn này.</p>
           <p className="text-xs text-slate-500 mt-1">
             {profile?.is_senior
-              ? 'Bạn là khóa trên — hãy chia sẻ cách học và vai trò môn này cho các năm tiếp theo nhé.'
-              : 'Mời anh/chị khóa trên hoặc chia sẻ góc nhìn ôn tập đầu tiên cho lớp.'}
+              ? 'Bạn là Mentor/Khóa trên — hãy chia sẻ cách học và vai trò môn này cho các năm tiếp theo nhé.'
+              : 'Mời anh/chị Mentor hoặc chia sẻ góc nhìn ôn tập đầu tiên cho lớp.'}
           </p>
         </div>
       )
@@ -432,7 +629,7 @@ export default function CourseDetail({ course, session, profile, onBack, onSelec
                     <div className="flex flex-wrap items-center gap-x-2 gap-y-1 mt-1 text-xs">
                       {author?.is_senior ? (
                         <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded bg-amber-50 border border-amber-300 text-amber-800 font-semibold text-[11px]">
-                          Tiền bối · {author.cohort}
+                          Mentor · {author.cohort}
                         </span>
                       ) : (
                         <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded bg-slate-100 border border-slate-200 text-slate-700 font-medium text-[11px]">
@@ -440,7 +637,7 @@ export default function CourseDetail({ course, session, profile, onBack, onSelec
                         </span>
                       )}
                       <span className="font-medium text-slate-700">{author?.full_name || 'Sinh viên'}</span>
-                      {author?.major && <span className="text-slate-400">· {author.major}</span>}
+                      {author?.mssv && <span className="font-mono text-slate-400">· {author.mssv}</span>}
                       <span className="text-slate-400">· {formatShortDate(tip.created_at)}</span>
                     </div>
                   </div>
@@ -502,7 +699,9 @@ export default function CourseDetail({ course, session, profile, onBack, onSelec
           <Users className="w-7 h-7 text-[#0f6cbf] mx-auto mb-2 opacity-75" />
           <p className="text-sm font-medium text-slate-700">Chưa có nhóm ôn tập nào khớp với bộ lọc.</p>
           <p className="text-xs text-slate-500 mt-1">
-            Bấm <strong>Tạo nhóm mới</strong> để khởi xướng nhóm ôn tập đầu tiên cho môn này.
+            {isEnrolled
+              ? 'Bấm "Tạo nhóm mới" hoặc nới lỏng bộ lọc để xem thêm nhóm khác.'
+              : 'Đăng ký học phần này để tạo hoặc tham gia nhóm ôn tập cùng lớp.'}
           </p>
         </div>
       )
@@ -512,35 +711,50 @@ export default function CourseDetail({ course, session, profile, onBack, onSelec
       <div className="divide-y divide-[#eaedf0] border border-[#dce3ea] rounded-xl overflow-hidden bg-white">
         {list.map((group) => {
           const groupMembers = members.filter((m) => m.group_id === group.id)
-          const count = groupMembers.length
-          const ratio = Math.min(100, Math.round((count / Math.max(1, group.max_members)) * 100))
+          const mentorMembers = groupMembers.filter((m) => m.role === 'mentor')
+          const studentMembers = groupMembers.filter((m) => m.role !== 'mentor')
+
+          const studentCount = studentMembers.length
+          const ratio = Math.min(100, Math.round((studentCount / Math.max(1, group.max_members)) * 100))
           const isMember = groupMembers.some((m) => m.user_id === userId)
           const isCreator = group.creator_id === userId
-          const isFull = count >= group.max_members
+          const isFull = !profile?.is_senior && studentCount >= group.max_members
           const creatorProfile = profilesMap[group.creator_id]
+          const conflict = checkScheduleConflicts(group, busySchedules, allMyGroups, group.id)
 
           return (
             <div
               key={group.id}
               className={`p-4 sm:p-5 transition ${
-                isMember ? 'bg-[#f6faff]' : 'bg-white hover:bg-[#fafcfe]'
+                conflict.hasConflict
+                  ? 'bg-red-50/35 hover:bg-red-50/55'
+                  : isMember
+                  ? 'bg-[#f6faff]'
+                  : 'bg-white hover:bg-[#fafcfe]'
               }`}
             >
               <div className="flex flex-col md:flex-row md:items-start justify-between gap-4">
                 <div className="flex items-start gap-3.5 min-w-0 flex-1">
-                  {/* Biểu tượng module chuẩn Moodle */}
                   <div
                     className={`w-10 h-10 rounded-lg border flex items-center justify-center shrink-0 mt-0.5 ${
-                      isMember
+                      conflict.hasConflict
+                        ? 'bg-red-100 border-red-300 text-red-700'
+                        : isMember
                         ? 'bg-[#0f6cbf] border-[#0f6cbf] text-white'
                         : 'bg-[#eef5fc] border-[#cfe2f7] text-[#0f6cbf]'
                     }`}
                   >
-                    <Users className="w-5 h-5" />
+                    {conflict.hasConflict ? <AlertTriangle className="w-5 h-5" /> : <Users className="w-5 h-5" />}
                   </div>
 
                   <div className="min-w-0 flex-1">
                     <div className="flex flex-wrap items-center gap-2">
+                      {group.group_code && (
+                        <span className="px-2 py-0.5 rounded bg-[#004494] text-white text-[10.5px] font-mono font-bold">
+                          {group.group_code}
+                        </span>
+                      )}
+
                       <button
                         onClick={() => isMember && onSelectGroup(group)}
                         className={`text-[15px] font-semibold text-left leading-snug ${
@@ -552,7 +766,13 @@ export default function CourseDetail({ course, session, profile, onBack, onSelec
 
                       {isMember && (
                         <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full bg-emerald-50 border border-emerald-200 text-emerald-700 text-[11px] font-semibold">
-                          <CheckCircle2 className="w-3 h-3" /> Đã đăng ký
+                          <CheckCircle2 className="w-3 h-3" /> Đã tham gia
+                        </span>
+                      )}
+
+                      {conflict.hasConflict && (
+                        <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full bg-red-100 border border-red-300 text-red-700 text-[11px] font-bold">
+                          <AlertTriangle className="w-3 h-3" /> Trùng lịch
                         </span>
                       )}
 
@@ -570,26 +790,63 @@ export default function CourseDetail({ course, session, profile, onBack, onSelec
                       <p className="text-[13px] text-slate-600 mt-1.5 leading-relaxed">{group.description}</p>
                     )}
 
-                    {/* Dòng lịch học + trưởng nhóm rõ ràng */}
+                    {/* Khung chi tiết cảnh báo xung đột lịch */}
+                    {conflict.hasConflict && (
+                      <div className="mt-2.5 p-2.5 rounded-lg bg-red-50 border border-red-300 text-[11.5px] text-red-800 space-y-0.5">
+                        {conflict.busyConflicts.map((c, idx) => (
+                          <div key={`b-${idx}`} className="flex items-start gap-1.5">
+                            <AlertTriangle className="w-3.5 h-3.5 text-red-600 shrink-0 mt-0.5" />
+                            <span>
+                              Trùng <strong>lịch bận cá nhân</strong>: {c.message}
+                            </span>
+                          </div>
+                        ))}
+                        {conflict.groupConflicts.map((c, idx) => (
+                          <div key={`g-${idx}`} className="flex items-start gap-1.5">
+                            <AlertTriangle className="w-3.5 h-3.5 text-red-600 shrink-0 mt-0.5" />
+                            <span>
+                              Trùng <strong>nhóm bạn đang học</strong>: {c.message}
+                            </span>
+                          </div>
+                        ))}
+                      </div>
+                    )}
+
                     <div className="flex flex-wrap items-center gap-x-4 gap-y-1.5 mt-2.5 text-xs">
-                      <span className="inline-flex items-center gap-1.5 text-[#0f6cbf] font-medium">
+                      <span
+                        className={`inline-flex items-center gap-1.5 font-medium ${
+                          conflict.hasConflict ? 'text-red-700' : 'text-[#0f6cbf]'
+                        }`}
+                      >
                         <Calendar className="w-3.5 h-3.5" />
                         Lịch học: <strong className="font-semibold">{group.schedule_text}</strong>
                       </span>
-                      <span className="text-slate-500">
-                        Trưởng nhóm: <span className="text-slate-700 font-medium">{creatorProfile?.full_name || 'Sinh viên'}</span>
+
+                      <span className="inline-flex items-center gap-1 text-slate-600">
+                        {creatorProfile?.is_senior ? (
+                          <Award className="w-3.5 h-3.5 text-amber-600" />
+                        ) : (
+                          <GraduationCap className="w-3.5 h-3.5 text-slate-400" />
+                        )}
+                        {creatorProfile?.is_senior ? 'Mentor:' : 'Trưởng nhóm:'}{' '}
+                        <strong className="text-slate-800 font-medium">
+                          {creatorProfile?.full_name || 'Sinh viên'}
+                        </strong>
+                        {creatorProfile?.mssv && (
+                          <span className="text-slate-400 font-mono">({creatorProfile.mssv})</span>
+                        )}
                       </span>
                     </div>
 
-                    {/* Thanh sĩ số trực quan + avatar thành viên */}
+                    {/* Thanh sĩ số sinh viên (không tính Mentor) + avatar thành viên */}
                     <div className="flex flex-wrap items-center gap-4 mt-3">
-                      <div className="w-40">
+                      <div className="w-48">
                         <div className="flex items-center justify-between text-[11px] mb-1 tabular-nums">
                           <span className={isFull ? 'text-red-600 font-semibold' : 'text-slate-600 font-medium'}>
-                            {isFull ? 'Đã đủ chỗ' : 'Đang mở đăng ký'}
+                            {isFull ? 'Đã đủ sinh viên' : 'Sức chứa sinh viên'}
                           </span>
                           <span className="font-semibold text-slate-700">
-                            {count}/{group.max_members}
+                            {studentCount}/{group.max_members} SV
                           </span>
                         </div>
                         <div className="h-1.5 w-full rounded-full bg-slate-200 overflow-hidden">
@@ -600,17 +857,22 @@ export default function CourseDetail({ course, session, profile, onBack, onSelec
                             style={{ width: `${ratio}%` }}
                           />
                         </div>
+                        {mentorMembers.length > 0 && (
+                          <div className="text-[10.5px] text-amber-700 mt-1">
+                            +{mentorMembers.length} Mentor hỗ trợ (không tính vào sức chứa)
+                          </div>
+                        )}
                       </div>
 
                       <div className="flex items-center -space-x-1.5">
-                        {groupMembers.slice(0, 5).map((m) => {
+                        {groupMembers.slice(0, 6).map((m) => {
                           const mp = profilesMap[m.user_id]
                           return (
                             <div
                               key={m.user_id}
-                              title={`${mp?.full_name || 'Sinh viên'}${mp?.is_senior ? ' (Khóa trên)' : ''}`}
+                              title={`${mp?.full_name || 'Sinh viên'}${m.role === 'mentor' ? ' (Mentor)' : ''}`}
                               className={`w-7 h-7 rounded-full border-2 border-white text-[10px] font-bold flex items-center justify-center ${
-                                mp?.is_senior
+                                m.role === 'mentor' || mp?.is_senior
                                   ? 'bg-amber-100 text-amber-800'
                                   : 'bg-[#e8f1fb] text-[#0f6cbf]'
                               }`}
@@ -619,9 +881,9 @@ export default function CourseDetail({ course, session, profile, onBack, onSelec
                             </div>
                           )
                         })}
-                        {count > 5 && (
+                        {groupMembers.length > 6 && (
                           <div className="w-7 h-7 rounded-full border-2 border-white bg-slate-100 text-slate-600 text-[10px] font-bold flex items-center justify-center">
-                            +{count - 5}
+                            +{groupMembers.length - 6}
                           </div>
                         )}
                       </div>
@@ -657,14 +919,37 @@ export default function CourseDetail({ course, session, profile, onBack, onSelec
                         </button>
                       )}
                     </>
+                  ) : !isEnrolled ? (
+                    <button
+                      onClick={() => onToggleEnroll && onToggleEnroll()}
+                      title="Bạn cần đăng ký học phần này để vào nhóm"
+                      className="inline-flex items-center gap-1.5 px-3 py-2 rounded-lg bg-amber-50 hover:bg-amber-100 border border-amber-300 text-amber-900 text-xs font-semibold transition cursor-pointer"
+                    >
+                      <Lock className="w-3.5 h-3.5" />
+                      <span>Đăng ký môn để vào</span>
+                    </button>
                   ) : (
                     <button
                       disabled={isFull}
                       onClick={() => handleJoinGroup(group)}
-                      className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-lg bg-emerald-600 hover:bg-emerald-700 disabled:bg-slate-200 disabled:text-slate-500 text-white text-xs font-semibold transition cursor-pointer"
+                      className={`inline-flex items-center gap-1.5 px-3.5 py-2 rounded-lg disabled:bg-slate-200 disabled:text-slate-500 text-white text-xs font-semibold transition cursor-pointer ${
+                        conflict.hasConflict
+                          ? 'bg-amber-600 hover:bg-amber-700'
+                          : 'bg-emerald-600 hover:bg-emerald-700'
+                      }`}
                     >
-                      <UserPlus className="w-3.5 h-3.5" />
-                      <span>{isFull ? 'Nhóm đã đầy' : 'Đăng ký vào nhóm'}</span>
+                      {conflict.hasConflict ? (
+                        <AlertTriangle className="w-3.5 h-3.5" />
+                      ) : (
+                        <UserPlus className="w-3.5 h-3.5" />
+                      )}
+                      <span>
+                        {isFull
+                          ? 'Nhóm đã đầy'
+                          : conflict.hasConflict
+                          ? 'Vẫn đăng ký (Trùng lịch)'
+                          : 'Đăng ký vào nhóm'}
+                      </span>
                     </button>
                   )}
                 </div>
@@ -681,7 +966,7 @@ export default function CourseDetail({ course, session, profile, onBack, onSelec
       return (
         <div className="py-8 px-4 rounded-xl border border-dashed border-slate-300 bg-slate-50/50 text-center">
           <FileText className="w-7 h-7 text-emerald-600 mx-auto mb-2 opacity-75" />
-          <p className="text-sm font-medium text-slate-700">Chưa có tài liệu nào phù hợp.</p>
+          <p className="text-sm font-medium text-slate-700">Chưa có tài liệu công khai nào phù hợp.</p>
           <p className="text-xs text-slate-500 mt-1">
             Chia sẻ link Google Drive, GitHub hoặc PDF để cả lớp cùng ôn tập nhanh hơn.
           </p>
@@ -693,6 +978,7 @@ export default function CourseDetail({ course, session, profile, onBack, onSelec
       <div className="divide-y divide-[#eaedf0] border border-[#dce3ea] rounded-xl overflow-hidden bg-white">
         {list.map((res) => {
           const uploader = profilesMap[res.uploader_id]
+          const fromGroupApproved = Boolean(res.group_id && res.is_public)
           return (
             <div
               key={res.id}
@@ -716,6 +1002,11 @@ export default function CourseDetail({ course, session, profile, onBack, onSelec
                     <span className="px-2 py-0.5 rounded bg-slate-100 border border-slate-200 text-slate-700 font-medium">
                       {res.tag}
                     </span>
+                    {fromGroupApproved && (
+                      <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded bg-emerald-50 border border-emerald-200 text-emerald-700 font-semibold">
+                        <ShieldCheck className="w-3 h-3" /> Nhóm duyệt Public ≥ 60%
+                      </span>
+                    )}
                     <span>{res.semester}</span>
                     <span>· {uploader?.full_name || 'Sinh viên'}</span>
                     <span>· {formatShortDate(res.created_at)}</span>
@@ -751,10 +1042,10 @@ export default function CourseDetail({ course, session, profile, onBack, onSelec
 
   return (
     <div className="animate-fade-in">
-      {/* 1. BREADCRUMB IN HOA MẢNH CHUẨN MOODLE HCMUS (giây 00:18 - 00:22) */}
+      {/* 1. BREADCRUMB IN HOA MẢNH CHUẨN MOODLE HCMUS */}
       <nav className="flex flex-wrap items-center gap-1.5 text-[11.5px] font-medium tracking-wide uppercase text-slate-500 mb-2">
         <button onClick={onBack} className="hover:text-[#0f6cbf] hover:underline cursor-pointer transition">
-          Khoa Công nghệ Thông tin
+          Đơn vị {course.department || 'HCMUS'}
         </button>
         <span className="text-slate-400">/</span>
         <button onClick={onBack} className="hover:text-[#0f6cbf] hover:underline cursor-pointer transition">
@@ -764,21 +1055,72 @@ export default function CourseDetail({ course, session, profile, onBack, onSelec
         <span className="text-slate-700">{course.code}</span>
       </nav>
 
-      {/* 2. TIÊU ĐỀ MÔN HỌC CỠ LỚN CHUẨN MOODLE */}
-      <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 mb-5">
-        <h1 className="text-2xl sm:text-[28px] font-bold text-[#1d2125] tracking-tight uppercase leading-tight">
-          {course.name} - {course.code}
-        </h1>
+      {/* 2. TIÊU ĐỀ MÔN HỌC + NÚT ĐĂNG KÝ HỌC PHẦN */}
+      <div className="flex flex-col md:flex-row md:items-center justify-between gap-3 mb-5">
+        <div>
+          <h1 className="text-2xl sm:text-[28px] font-bold text-[#1d2125] tracking-tight uppercase leading-tight">
+            {course.name} - {course.code}
+          </h1>
+          <div className="flex flex-wrap items-center gap-2 mt-1.5 text-xs text-slate-500">
+            <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded bg-slate-100 border border-slate-200 text-slate-700 font-medium">
+              <Building2 className="w-3 h-3 text-[#0f6cbf]" />
+              {course.department || 'HCMUS'}
+            </span>
+            <span>· {course.credits} tín chỉ</span>
+            <span>· {courseEnrollments.length} sinh viên đăng ký học phần</span>
+          </div>
+        </div>
 
-        <button
-          onClick={onBack}
-          className="self-start sm:self-center px-3 py-1.5 rounded-lg border border-slate-300 bg-white hover:bg-slate-50 text-xs font-medium text-slate-700 cursor-pointer shrink-0 transition"
-        >
-          ← Khóa học của tôi
-        </button>
+        <div className="flex flex-wrap items-center gap-2 shrink-0 self-start md:self-center">
+          {onToggleEnroll && (
+            <button
+              onClick={onToggleEnroll}
+              className={`inline-flex items-center gap-1.5 px-3.5 py-2 rounded-lg text-xs font-semibold border transition cursor-pointer ${
+                isEnrolled
+                  ? 'bg-emerald-50 border-emerald-300 text-emerald-800 hover:bg-emerald-100'
+                  : 'bg-[#004494] border-[#004494] text-white hover:bg-[#003575]'
+              }`}
+            >
+              {isEnrolled ? (
+                <>
+                  <BookmarkCheck className="w-4 h-4" />
+                  <span>Đã đăng ký học phần</span>
+                </>
+              ) : (
+                <>
+                  <BookmarkPlus className="w-4 h-4" />
+                  <span>Đăng ký học phần</span>
+                </>
+              )}
+            </button>
+          )}
+
+          <button
+            onClick={onBack}
+            className="px-3 py-2 rounded-lg border border-slate-300 bg-white hover:bg-slate-50 text-xs font-medium text-slate-700 cursor-pointer transition"
+          >
+            ← Khóa học của tôi
+          </button>
+        </div>
       </div>
 
-      {/* 3. THANH 5 TAB NGANG GẠCH CHÂN XANH #0F6CBF (CHUẨN MOODLE 4.x) */}
+      {/* Thanh thông báo trạng thái nhanh trong môn */}
+      {actionMsg && (
+        <div
+          className={`mb-4 p-3 rounded-xl border text-xs sm:text-[13px] font-medium flex items-center justify-between gap-3 animate-fade-in ${
+            actionMsg.type === 'warn'
+              ? 'bg-amber-50 border-amber-300 text-amber-900'
+              : 'bg-[#eef5fc] border-[#bfd9f5] text-[#004494]'
+          }`}
+        >
+          <span>{actionMsg.text}</span>
+          <button onClick={() => setActionMsg(null)} className="text-slate-400 hover:text-slate-700 cursor-pointer">
+            <X className="w-4 h-4" />
+          </button>
+        </div>
+      )}
+
+      {/* 3. THANH 5 TAB NGANG GẠCH CHÂN XANH #0F6CBF */}
       <div className="border-b border-[#dee2e6] mb-6 overflow-x-auto">
         <div className="flex items-center gap-1 min-w-max">
           {[
@@ -813,18 +1155,17 @@ export default function CourseDetail({ course, session, profile, onBack, onSelec
       {loading ? (
         <CourseSkeleton />
       ) : activeTab === 'course' ? (
-        /* ==================== TAB 1: KHÓA HỌC (PHÂN KHU ĐÓNG/MỞ CHUẨN MOODLE) ==================== */
+        /* ==================== TAB 1: KHÓA HỌC ==================== */
         <div className="animate-fade-in">
-          {/* Thanh điều khiển Thu gọn / Mở rộng toàn bộ góc phải */}
           <div className="flex items-center justify-between gap-4 pb-3 mb-2">
             <div className="flex flex-wrap items-center gap-3 text-xs text-slate-500">
-              <span>{course.credits} tín chỉ</span>
+              <span>{chapters.length} chương đề cương</span>
               <span>·</span>
-              <span>{tips.length} cố vấn khóa trên</span>
+              <span>{lecturers.length} giảng viên</span>
               <span>·</span>
               <span>{groups.length} nhóm ôn tập</span>
               <span>·</span>
-              <span>{resources.length} tài liệu</span>
+              <span>{resources.length} tài liệu công khai</span>
             </div>
             <button
               onClick={handleToggleAll}
@@ -835,7 +1176,7 @@ export default function CourseDetail({ course, session, profile, onBack, onSelec
           </div>
 
           <div className="divide-y divide-[#dee2e6]">
-            {/* PHÂN KHU 0: TỔNG QUAN (GIỐNG MỤC "TỔNG QUAN" ĐẦU TIÊN TRONG VIDEO) */}
+            {/* PHÂN KHU 0: TỔNG QUAN & GIẢNG VIÊN PHỤ TRÁCH */}
             <section className="py-5">
               <div className="flex items-center justify-between gap-3">
                 <button
@@ -849,13 +1190,12 @@ export default function CourseDetail({ course, session, profile, onBack, onSelec
                       <ChevronRight className="w-4 h-4" />
                     )}
                   </span>
-                  <h2 className="text-[19px] font-semibold text-[#1d2125]">Tổng quan</h2>
+                  <h2 className="text-[19px] font-semibold text-[#1d2125]">Tổng quan &amp; Giảng viên</h2>
                 </button>
               </div>
 
               {openSections.overview && (
-                <div className="mt-4 sm:pl-11 space-y-3">
-                  {/* Mô tả môn học + Nhóm tôi đã tham gia */}
+                <div className="mt-4 sm:pl-11 space-y-3.5">
                   <div className="p-4 rounded-xl border border-[#dce3ea] bg-[#fafcfe] flex flex-col md:flex-row md:items-center justify-between gap-4">
                     <div className="flex items-start gap-3">
                       <div className="w-9 h-9 rounded-lg bg-[#e8f2fc] text-[#0f6cbf] flex items-center justify-center shrink-0 mt-0.5">
@@ -863,20 +1203,18 @@ export default function CourseDetail({ course, session, profile, onBack, onSelec
                       </div>
                       <div>
                         <div className="text-xs font-semibold uppercase tracking-wide text-[#0f6cbf]">
-                          Giới thiệu môn học
+                          Thông tin học phần
                         </div>
                         <p className="text-[13.5px] text-slate-700 mt-0.5 leading-relaxed">
-                          {course.description || 'Không gian tự đăng ký nhóm ôn tập, chia sẻ tài liệu và nhận định hướng từ khóa trên.'}
+                          {course.description ||
+                            'Không gian tự đăng ký nhóm ôn tập, theo dõi đề cương và nhận định hướng từ khóa trên.'}
                         </p>
                       </div>
                     </div>
 
                     <div className="flex flex-wrap gap-2 shrink-0">
                       <button
-                        onClick={() => {
-                          setFormError('')
-                          setShowGroupModal(true)
-                        }}
+                        onClick={openCreateGroupModal}
                         className="px-3 py-2 rounded-lg bg-[#0f6cbf] hover:bg-[#0b5aa0] text-white text-xs font-semibold transition cursor-pointer inline-flex items-center gap-1.5"
                       >
                         <Plus className="w-3.5 h-3.5" /> Tạo nhóm mới
@@ -893,8 +1231,84 @@ export default function CourseDetail({ course, session, profile, onBack, onSelec
                     </div>
                   </div>
 
-                  {/* Thanh nhắc nhanh nhóm bạn đã tham gia trong môn này */}
-                  {myGroups.length > 0 && (
+                  {lecturers.length > 0 && (
+                    <div className="p-4 rounded-xl border border-[#dce3ea] bg-white">
+                      <div className="flex flex-wrap items-center justify-between gap-2 mb-3">
+                        <div className="text-xs font-bold uppercase tracking-wide text-slate-600 flex items-center gap-1.5">
+                          <UserCheck className="w-4 h-4 text-[#0f6cbf]" />
+                          Giảng viên phụ trách học phần ({lecturers.length})
+                        </div>
+                        {isEnrolled ? (
+                          <span className="text-[11px] text-slate-500">
+                            {savingLecturer
+                              ? 'Đang lưu giảng viên...'
+                              : 'Bấm chọn giảng viên lớp bạn đang theo học'}
+                          </span>
+                        ) : (
+                          <span className="text-[11px] text-slate-400">
+                            Đăng ký môn để đánh dấu giảng viên lớp bạn
+                          </span>
+                        )}
+                      </div>
+
+                      <div className="grid grid-cols-1 sm:grid-cols-3 gap-2.5">
+                        {lecturers.map((lect) => {
+                          const isMine = isEnrolled && selectedLecturer === lect
+                          return (
+                            <button
+                              key={lect}
+                              type="button"
+                              disabled={!isEnrolled || savingLecturer}
+                              onClick={() => handleChangeLecturer(lect)}
+                              className={`flex items-center justify-between gap-2 px-3 py-2.5 rounded-lg border text-left transition ${
+                                isMine
+                                  ? 'bg-[#eef5fc] border-[#0f6cbf] text-[#004494] ring-1 ring-[#0f6cbf]/30'
+                                  : isEnrolled
+                                  ? 'bg-slate-50/70 border-slate-200 text-slate-700 hover:border-[#0f6cbf] cursor-pointer'
+                                  : 'bg-slate-50/50 border-slate-200 text-slate-700 cursor-default'
+                              }`}
+                            >
+                              <div className="flex items-center gap-2.5 min-w-0">
+                                <div
+                                  className={`w-7 h-7 rounded-full text-[10.5px] font-bold flex items-center justify-center shrink-0 ${
+                                    isMine
+                                      ? 'bg-[#0f6cbf] text-white'
+                                      : 'bg-white border border-slate-200 text-slate-600'
+                                  }`}
+                                >
+                                  {getInitials(lect)}
+                                </div>
+                                <div className="min-w-0">
+                                  <div className="text-[13px] font-semibold truncate">{lect}</div>
+                                  <div className="text-[10.5px] text-slate-500">Giảng viên HCMUS</div>
+                                </div>
+                              </div>
+                              {isMine && <CheckCircle2 className="w-4 h-4 text-[#0f6cbf] shrink-0" />}
+                            </button>
+                          )
+                        })}
+                      </div>
+                    </div>
+                  )}
+
+                  {!isEnrolled ? (
+                    <div className="p-3.5 rounded-xl border border-amber-200 bg-amber-50/60 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+                      <div className="flex items-center gap-2.5 text-xs sm:text-sm text-amber-900">
+                        <Lock className="w-4 h-4 text-amber-600 shrink-0" />
+                        <span>
+                          Bạn chưa đăng ký học phần <strong>{course.code}</strong>. Hãy đăng ký môn để mở quyền tham gia hoặc tạo nhóm ôn tập.
+                        </span>
+                      </div>
+                      {onToggleEnroll && (
+                        <button
+                          onClick={onToggleEnroll}
+                          className="px-3 py-1.5 rounded-lg bg-amber-600 hover:bg-amber-700 text-white text-xs font-semibold cursor-pointer shrink-0 self-start sm:self-center"
+                        >
+                          Đăng ký môn ngay
+                        </button>
+                      )}
+                    </div>
+                  ) : myGroups.length > 0 ? (
                     <div className="p-3.5 rounded-xl border border-emerald-200 bg-emerald-50/50 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
                       <div className="flex items-center gap-2.5 text-sm text-emerald-900">
                         <CheckCircle2 className="w-4 h-4 text-emerald-600 shrink-0" />
@@ -911,12 +1325,60 @@ export default function CourseDetail({ course, session, profile, onBack, onSelec
                         Mở phòng học nhóm <ArrowRight className="w-3.5 h-3.5" />
                       </button>
                     </div>
-                  )}
+                  ) : null}
                 </div>
               )}
             </section>
 
-            {/* PHÂN KHU 1: GÓC CỐ VẤN KHÓA TRÊN & LỢI ÍCH CÁC NĂM SAU */}
+            {/* PHÂN KHU 1: ĐỀ CƯƠNG 5 CHƯƠNG */}
+            {chapters.length > 0 && (
+              <section className="py-5">
+                <div className="flex items-center justify-between gap-3">
+                  <button
+                    onClick={() => toggleSection('syllabus')}
+                    className="flex items-center gap-3 text-left group cursor-pointer"
+                  >
+                    <span className="w-8 h-8 rounded-full bg-[#e8f2fc] group-hover:bg-[#d7e9fb] text-[#0f6cbf] flex items-center justify-center transition shrink-0">
+                      {openSections.syllabus ? (
+                        <ChevronDown className="w-4 h-4" />
+                      ) : (
+                        <ChevronRight className="w-4 h-4" />
+                      )}
+                    </span>
+                    <div className="flex items-center gap-2">
+                      <h2 className="text-[19px] font-semibold text-[#1d2125]">
+                        Đề cương nội dung học phần
+                      </h2>
+                      <span className="px-2 py-0.5 rounded-full bg-slate-100 border border-slate-200 text-slate-700 text-xs font-semibold tabular-nums">
+                        {chapters.length} chương
+                      </span>
+                    </div>
+                  </button>
+                </div>
+
+                {openSections.syllabus && (
+                  <div className="mt-4 sm:pl-11">
+                    <div className="border border-[#dce3ea] rounded-xl overflow-hidden divide-y divide-[#eaedf0] bg-white">
+                      {chapters.map((chapterTitle, index) => (
+                        <div
+                          key={index}
+                          className="px-4 py-3 flex items-start sm:items-center gap-3.5 hover:bg-[#f8fbff] transition"
+                        >
+                          <div className="px-2.5 py-1 rounded-lg bg-[#eef5fc] border border-[#cfe2f7] text-[#004494] text-xs font-bold shrink-0 tabular-nums">
+                            Chương {index + 1}
+                          </div>
+                          <div className="text-[13.5px] font-medium text-slate-800 leading-snug">
+                            {chapterTitle}
+                          </div>
+                        </div>
+                      ))}
+                    </div>
+                  </div>
+                )}
+              </section>
+            )}
+
+            {/* PHÂN KHU 2: GÓC CỐ VẤN KHÓA TRÊN */}
             <section className="py-5">
               <div className="flex items-center justify-between gap-3">
                 <button
@@ -954,7 +1416,7 @@ export default function CourseDetail({ course, session, profile, onBack, onSelec
               {openSections.tips && <div className="mt-4 sm:pl-11">{renderTipList(sortedTips)}</div>}
             </section>
 
-            {/* PHÂN KHU 2: TỰ ĐĂNG KÝ NHÓM ÔN TẬP & LỊCH HỌC */}
+            {/* PHÂN KHU 3: TỰ ĐĂNG KÝ NHÓM ÔN TẬP & LỊCH HỌC */}
             <section className="py-5">
               <div className="flex items-center justify-between gap-3">
                 <button
@@ -979,10 +1441,7 @@ export default function CourseDetail({ course, session, profile, onBack, onSelec
                 </button>
 
                 <button
-                  onClick={() => {
-                    setFormError('')
-                    setShowGroupModal(true)
-                  }}
+                  onClick={openCreateGroupModal}
                   className="text-xs font-semibold text-[#0f6cbf] hover:underline inline-flex items-center gap-1 cursor-pointer shrink-0"
                 >
                   <Plus className="w-3.5 h-3.5" /> Tạo nhóm
@@ -991,9 +1450,8 @@ export default function CourseDetail({ course, session, profile, onBack, onSelec
 
               {openSections.groups && (
                 <div className="mt-4 sm:pl-11 space-y-3.5">
-                  {/* Thanh lọc gọn */}
-                  <div className="flex flex-wrap items-center gap-2 p-3 rounded-xl bg-slate-50 border border-[#e2e8f0]">
-                    <span className="inline-flex items-center gap-1.5 text-xs font-semibold text-slate-600 mr-1">
+                  <div className="flex flex-wrap items-center gap-2.5 p-3 rounded-xl bg-slate-50 border border-[#e2e8f0]">
+                    <span className="inline-flex items-center gap-1.5 text-xs font-semibold text-slate-600">
                       <SlidersHorizontal className="w-3.5 h-3.5" /> Lọc:
                     </span>
                     <select
@@ -1016,15 +1474,27 @@ export default function CourseDetail({ course, session, profile, onBack, onSelec
                         <option key={f} value={f}>{f}</option>
                       ))}
                     </select>
-                    <label className="inline-flex items-center gap-1.5 text-xs font-medium text-slate-700 cursor-pointer ml-auto">
-                      <input
-                        type="checkbox"
-                        checked={onlyAvailable}
-                        onChange={(e) => setOnlyAvailable(e.target.checked)}
-                        className="rounded border-slate-300 accent-[#0f6cbf]"
-                      />
-                      Chỉ hiện còn chỗ
-                    </label>
+
+                    <div className="flex flex-wrap items-center gap-3 ml-auto">
+                      <label className="inline-flex items-center gap-1.5 text-xs font-medium text-slate-700 cursor-pointer">
+                        <input
+                          type="checkbox"
+                          checked={onlyNoConflict}
+                          onChange={(e) => setOnlyNoConflict(e.target.checked)}
+                          className="rounded border-slate-300 accent-[#0f6cbf]"
+                        />
+                        Không trùng lịch
+                      </label>
+                      <label className="inline-flex items-center gap-1.5 text-xs font-medium text-slate-700 cursor-pointer">
+                        <input
+                          type="checkbox"
+                          checked={onlyAvailable}
+                          onChange={(e) => setOnlyAvailable(e.target.checked)}
+                          className="rounded border-slate-300 accent-[#0f6cbf]"
+                        />
+                        Còn chỗ
+                      </label>
+                    </div>
                   </div>
 
                   {renderGroupList(filteredGroups)}
@@ -1032,7 +1502,7 @@ export default function CourseDetail({ course, session, profile, onBack, onSelec
               )}
             </section>
 
-            {/* PHÂN KHU 3: KHO TÀI LIỆU HỌC TẬP */}
+            {/* PHÂN KHU 4: KHO TÀI LIỆU HỌC TẬP CÔNG KHAI */}
             <section className="py-5">
               <div className="flex items-center justify-between gap-3">
                 <button
@@ -1088,7 +1558,7 @@ export default function CourseDetail({ course, session, profile, onBack, onSelec
               )}
             </section>
 
-            {/* PHÂN KHU 4: ĐỊNH HƯỚNG MỞ RỘNG AI (NHẸ NHÀNG, CHUYÊN NGHIỆP) */}
+            {/* PHÂN KHU 5: ĐỊNH HƯỚNG MỞ RỘNG AI */}
             <section className="pt-5">
               <div className="p-4 rounded-xl border border-indigo-200/80 bg-indigo-50/40 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
                 <div className="flex items-start gap-3">
@@ -1103,7 +1573,7 @@ export default function CourseDetail({ course, session, profile, onBack, onSelec
                       </span>
                     </div>
                     <p className="text-xs text-slate-600 mt-0.5">
-                      Tính năng mở rộng dự kiến: tự động đề xuất nhóm phù hợp mục tiêu và gợi ý chủ đề trọng tâm cần ôn tập theo tiến độ học kỳ.
+                      Tự động gợi ý nhóm ôn tập phù hợp lịch rảnh, đề xuất lộ trình ôn 5 chương và cảnh báo kiến thức trọng tâm trước kỳ thi.
                     </p>
                   </div>
                 </div>
@@ -1112,7 +1582,7 @@ export default function CourseDetail({ course, session, profile, onBack, onSelec
           </div>
         </div>
       ) : activeTab === 'tips' ? (
-        /* ==================== TAB 2: GÓC KHÓA TRÊN CHUYÊN SÂU ==================== */
+        /* ==================== TAB 2: GÓC KHÓA TRÊN ==================== */
         <div className="animate-fade-in space-y-5">
           <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 pb-4 border-b border-slate-200">
             <div>
@@ -1145,20 +1615,17 @@ export default function CourseDetail({ course, session, profile, onBack, onSelec
           {renderTipList(sortedTips)}
         </div>
       ) : activeTab === 'groups' ? (
-        /* ==================== TAB 3: NHÓM ÔN TẬP CHUYÊN SÂU ==================== */
+        /* ==================== TAB 3: NHÓM ÔN TẬP ==================== */
         <div className="animate-fade-in space-y-5">
           <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 pb-4 border-b border-slate-200">
             <div>
               <h2 className="text-lg font-bold text-[#1d2125]">Tự đăng ký Nhóm ôn tập</h2>
               <p className="text-xs text-slate-500 mt-0.5">
-                Tìm nhóm phù hợp mục tiêu và lịch học, hoặc tự tạo nhóm mới để bạn bè cùng đăng ký.
+                Tự động đối chiếu với <strong>{busySchedules.length} khung lịch bận</strong> cá nhân và lịch các nhóm bạn đang học.
               </p>
             </div>
             <button
-              onClick={() => {
-                setFormError('')
-                setShowGroupModal(true)
-              }}
+              onClick={openCreateGroupModal}
               className="self-start sm:self-center px-3.5 py-2 rounded-lg bg-[#0f6cbf] hover:bg-[#0b5aa0] text-white text-xs font-semibold cursor-pointer inline-flex items-center gap-1.5"
             >
               <Plus className="w-3.5 h-3.5" /> Tạo nhóm mới
@@ -1172,7 +1639,7 @@ export default function CourseDetail({ course, session, profile, onBack, onSelec
                 type="text"
                 value={groupSearch}
                 onChange={(e) => setGroupSearch(e.target.value)}
-                placeholder="Tìm theo tên nhóm, lịch học..."
+                placeholder="Tìm theo mã nhóm (G001...), tên nhóm, lịch học..."
                 className="w-full pl-9 pr-3 py-2 border border-slate-300 rounded-lg text-xs focus:outline-none focus:border-[#0f6cbf]"
               />
             </div>
@@ -1196,27 +1663,36 @@ export default function CourseDetail({ course, session, profile, onBack, onSelec
                 <option key={f} value={f}>{f}</option>
               ))}
             </select>
-            <label className="inline-flex items-center gap-1.5 text-xs font-medium text-slate-700 cursor-pointer px-2">
+            <label className="inline-flex items-center gap-1.5 text-xs font-medium text-slate-700 cursor-pointer px-1">
+              <input
+                type="checkbox"
+                checked={onlyNoConflict}
+                onChange={(e) => setOnlyNoConflict(e.target.checked)}
+                className="rounded border-slate-300 accent-[#0f6cbf]"
+              />
+              Không trùng lịch
+            </label>
+            <label className="inline-flex items-center gap-1.5 text-xs font-medium text-slate-700 cursor-pointer px-1">
               <input
                 type="checkbox"
                 checked={onlyAvailable}
                 onChange={(e) => setOnlyAvailable(e.target.checked)}
                 className="rounded border-slate-300 accent-[#0f6cbf]"
               />
-              Chỉ hiện còn chỗ
+              Còn chỗ
             </label>
           </div>
 
           {renderGroupList(filteredGroups)}
         </div>
       ) : activeTab === 'resources' ? (
-        /* ==================== TAB 4: KHO TÀI LIỆU CHUYÊN SÂU ==================== */
+        /* ==================== TAB 4: KHO TÀI LIỆU ==================== */
         <div className="animate-fade-in space-y-5">
           <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 pb-4 border-b border-slate-200">
             <div>
-              <h2 className="text-lg font-bold text-[#1d2125]">Kho Tài liệu môn {course.name}</h2>
+              <h2 className="text-lg font-bold text-[#1d2125]">Kho Tài liệu công khai môn {course.name}</h2>
               <p className="text-xs text-slate-500 mt-0.5">
-                Phân loại theo đề thi các năm, slide, note tóm tắt và bài tập mẫu.
+                Bao gồm tài liệu chia sẻ công khai và tài liệu nội bộ nhóm đã đạt tối thiểu 60% thành viên đồng ý công khai.
               </p>
             </div>
             <button
@@ -1262,12 +1738,12 @@ export default function CourseDetail({ course, session, profile, onBack, onSelec
           {renderResourceList(filteredResources)}
         </div>
       ) : (
-        /* ==================== TAB 5: THÀNH VIÊN MÔN HỌC (GIỐNG TAB "THÀNH VIÊN" TRÊN MOODLE) ==================== */
+        /* ==================== TAB 5: THÀNH VIÊN MÔN HỌC ==================== */
         <div className="animate-fade-in space-y-4">
           <div className="pb-3 border-b border-slate-200">
-            <h2 className="text-lg font-bold text-[#1d2125]">Thành viên đang hoạt động trong môn</h2>
+            <h2 className="text-lg font-bold text-[#1d2125]">Thành viên học phần ({participants.length})</h2>
             <p className="text-xs text-slate-500 mt-0.5">
-              Bao gồm các anh/chị khóa trên đã chia sẻ kinh nghiệm và các sinh viên đang tham gia nhóm ôn tập.
+              Gồm các Mentor cố vấn và toàn bộ sinh viên đã đăng ký học phần hoặc đang tham gia nhóm ôn tập.
             </p>
           </div>
 
@@ -1277,8 +1753,8 @@ export default function CourseDetail({ course, session, profile, onBack, onSelec
                 <tr className="bg-slate-50 border-b border-[#dce3ea] text-xs font-semibold text-slate-600">
                   <th className="py-3 px-4">Họ và tên</th>
                   <th className="py-3 px-4">Vai trò</th>
-                  <th className="py-3 px-4 hidden sm:table-cell">Khóa / Chuyên ngành</th>
-                  <th className="py-3 px-4 text-right">Đóng góp trong môn</th>
+                  <th className="py-3 px-4 hidden sm:table-cell">MSSV · Lớp / Khóa</th>
+                  <th className="py-3 px-4 text-right">Hoạt động trong môn</th>
                 </tr>
               </thead>
               <tbody className="divide-y divide-[#eaedf0]">
@@ -1286,6 +1762,7 @@ export default function CourseDetail({ course, session, profile, onBack, onSelec
                   const pTips = tips.filter((t) => t.author_id === p.id).length
                   const pGroups = members.filter((m) => courseGroupIds.has(m.group_id) && m.user_id === p.id).length
                   const pRes = resources.filter((r) => r.uploader_id === p.id).length
+                  const pEnroll = enrolledByUserId[p.id]
 
                   return (
                     <tr key={p.id} className="hover:bg-[#f8fbff] transition">
@@ -1300,15 +1777,23 @@ export default function CourseDetail({ course, session, profile, onBack, onSelec
                           >
                             {getInitials(p.full_name)}
                           </div>
-                          <span className="font-medium text-slate-900">
-                            {p.full_name} {p.id === userId && <span className="text-xs text-slate-400">(Bạn)</span>}
-                          </span>
+                          <div>
+                            <div className="font-medium text-slate-900">
+                              {p.full_name}{' '}
+                              {p.id === userId && <span className="text-xs text-slate-400">(Bạn)</span>}
+                            </div>
+                            {pEnroll?.selected_lecturer && (
+                              <div className="text-[11px] text-slate-400">
+                                Lớp GV: {pEnroll.selected_lecturer}
+                              </div>
+                            )}
+                          </div>
                         </div>
                       </td>
                       <td className="py-3 px-4">
                         {p.is_senior ? (
                           <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded bg-amber-50 border border-amber-300 text-amber-800 text-xs font-semibold">
-                            <Award className="w-3 h-3" /> Khóa trên
+                            <Award className="w-3 h-3" /> Mentor
                           </span>
                         ) : (
                           <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded bg-blue-50 border border-blue-200 text-[#0f6cbf] text-xs font-medium">
@@ -1317,13 +1802,19 @@ export default function CourseDetail({ course, session, profile, onBack, onSelec
                         )}
                       </td>
                       <td className="py-3 px-4 text-xs text-slate-600 hidden sm:table-cell">
-                        {p.cohort} · {p.major}
+                        <span className="font-mono text-slate-800">{p.mssv || '—'}</span>
+                        {' · '}
+                        <span>{p.cohort}</span>
+                        {p.class_name ? ` · ${p.class_name}` : ''}
                       </td>
                       <td className="py-3 px-4 text-right text-xs text-slate-500 tabular-nums">
+                        {pEnroll && (
+                          <span className="mr-2 text-[#0f6cbf] font-medium">Đã đăng ký môn</span>
+                        )}
                         {pGroups > 0 && <span className="mr-2">{pGroups} nhóm</span>}
                         {pTips > 0 && <span className="mr-2 text-amber-700 font-medium">{pTips} chia sẻ</span>}
                         {pRes > 0 && <span className="text-emerald-700 font-medium">{pRes} tài liệu</span>}
-                        {pGroups === 0 && pTips === 0 && pRes === 0 && <span>Đang xem môn</span>}
+                        {!pEnroll && pGroups === 0 && pTips === 0 && pRes === 0 && <span>Đang xem môn</span>}
                       </td>
                     </tr>
                   )
@@ -1392,7 +1883,7 @@ export default function CourseDetail({ course, session, profile, onBack, onSelec
                 <textarea
                   rows="3"
                   required
-                  placeholder="VD: Kiến thức đồ thị và quy nạp là nền tảng trực tiếp cho CTDL & Giải thuật, AI, Thuật toán nâng cao..."
+                  placeholder="VD: Kiến thức đồ thị và quy nạp là nền tảng trực tiếp cho CTDL & Giải thuật, AI..."
                   value={tipForm.future_benefits}
                   onChange={(e) => setTipForm({ ...tipForm, future_benefits: e.target.value })}
                   className="w-full px-3 py-2 border border-slate-300 rounded-lg text-sm focus:outline-none focus:border-[#0f6cbf] focus:ring-2 focus:ring-[#0f6cbf]/15"
@@ -1432,7 +1923,9 @@ export default function CourseDetail({ course, session, profile, onBack, onSelec
             <div className="flex items-center justify-between pb-3 mb-4 border-b border-slate-200">
               <div>
                 <h2 className="text-base font-bold text-slate-900">Tạo nhóm ôn tập mới</h2>
-                <p className="text-xs text-slate-500 mt-0.5">Bạn sẽ tự động trở thành Trưởng nhóm và có thể chốt lịch học</p>
+                <p className="text-xs text-slate-500 mt-0.5">
+                  Sức chứa tối đa 80 sinh viên (Mentor không tính vào giới hạn sức chứa)
+                </p>
               </div>
               <button onClick={() => setShowGroupModal(false)} className="text-slate-400 hover:text-slate-700 cursor-pointer">
                 <X className="w-5 h-5" />
@@ -1449,7 +1942,7 @@ export default function CourseDetail({ course, session, profile, onBack, onSelec
                 <input
                   type="text"
                   required
-                  placeholder="VD: Nhóm giải đề giữa kỳ tối Thứ 3 & Thứ 5"
+                  placeholder={`VD: ${course.name} - Nhóm giải đề tối Thứ 3`}
                   value={groupForm.name}
                   onChange={(e) => setGroupForm({ ...groupForm, name: e.target.value })}
                   className="w-full px-3 py-2 border border-slate-300 rounded-lg text-sm focus:outline-none focus:border-[#0f6cbf] focus:ring-2 focus:ring-[#0f6cbf]/15"
@@ -1484,11 +1977,11 @@ export default function CourseDetail({ course, session, profile, onBack, onSelec
                 </div>
 
                 <div>
-                  <label className="block text-xs font-semibold text-slate-700 mb-1">Sĩ số tối đa</label>
+                  <label className="block text-xs font-semibold text-slate-700 mb-1">Sức chứa SV (≤ 80)</label>
                   <input
                     type="number"
                     min="2"
-                    max="30"
+                    max="80"
                     value={groupForm.max_members}
                     onChange={(e) => setGroupForm({ ...groupForm, max_members: e.target.value })}
                     className="w-full px-3 py-2 border border-slate-300 rounded-lg text-sm focus:outline-none focus:border-[#0f6cbf]"
@@ -1496,12 +1989,65 @@ export default function CourseDetail({ course, session, profile, onBack, onSelec
                 </div>
               </div>
 
+              {/* Chọn Thứ & Khung giờ chuẩn hóa + cảnh báo trùng lịch thời gian thực */}
+              <div className="grid grid-cols-3 gap-3">
+                <div>
+                  <label className="block text-xs font-semibold text-slate-700 mb-1">Thứ học chính</label>
+                  <select
+                    value={groupForm.day_of_week}
+                    onChange={(e) => updateScheduleFields({ day_of_week: Number(e.target.value) })}
+                    className="w-full px-2.5 py-2 border border-slate-300 rounded-lg text-sm bg-white focus:outline-none focus:border-[#0f6cbf]"
+                  >
+                    {WEEKDAYS.map((d) => (
+                      <option key={d.value} value={d.value}>{d.label}</option>
+                    ))}
+                  </select>
+                </div>
+                <div>
+                  <label className="block text-xs font-semibold text-slate-700 mb-1">Bắt đầu</label>
+                  <input
+                    type="time"
+                    value={groupForm.start_time}
+                    onChange={(e) => updateScheduleFields({ start_time: e.target.value })}
+                    className="w-full px-2.5 py-2 border border-slate-300 rounded-lg text-sm focus:outline-none focus:border-[#0f6cbf]"
+                  />
+                </div>
+                <div>
+                  <label className="block text-xs font-semibold text-slate-700 mb-1">Kết thúc</label>
+                  <input
+                    type="time"
+                    value={groupForm.end_time}
+                    onChange={(e) => updateScheduleFields({ end_time: e.target.value })}
+                    className="w-full px-2.5 py-2 border border-slate-300 rounded-lg text-sm focus:outline-none focus:border-[#0f6cbf]"
+                  />
+                </div>
+              </div>
+
+              {newGroupConflict.hasConflict && (
+                <div className="p-3 rounded-xl bg-red-50 border border-red-300 text-xs text-red-800 space-y-1 animate-fade-in">
+                  <div className="font-bold flex items-center gap-1.5 text-red-900">
+                    <AlertTriangle className="w-4 h-4 text-red-600 shrink-0" />
+                    Khung giờ này đang trùng lịch của bạn:
+                  </div>
+                  {newGroupConflict.busyConflicts.map((c, idx) => (
+                    <div key={`nb-${idx}`} className="pl-5">
+                      • Lịch bận cá nhân: {c.message}
+                    </div>
+                  ))}
+                  {newGroupConflict.groupConflicts.map((c, idx) => (
+                    <div key={`ng-${idx}`} className="pl-5">
+                      • Nhóm đang học: {c.message}
+                    </div>
+                  ))}
+                </div>
+              )}
+
               <div>
-                <label className="block text-xs font-semibold text-slate-700 mb-1">Lịch học dự kiến</label>
+                <label className="block text-xs font-semibold text-slate-700 mb-1">Mô tả lịch hiển thị</label>
                 <input
                   type="text"
                   required
-                  placeholder="VD: Thứ 3 & Thứ 5, 20:00 - 21:30 (tự hiện trên Lịch tháng)"
+                  placeholder="VD: Thứ 2, 19:00 - 21:00"
                   value={groupForm.schedule_text}
                   onChange={(e) => setGroupForm({ ...groupForm, schedule_text: e.target.value })}
                   className="w-full px-3 py-2 border border-slate-300 rounded-lg text-sm focus:outline-none focus:border-[#0f6cbf] focus:ring-2 focus:ring-[#0f6cbf]/15"
@@ -1514,7 +2060,11 @@ export default function CourseDetail({ course, session, profile, onBack, onSelec
                 </label>
                 <input
                   type="text"
-                  placeholder="VD: meet.google.com/abc-xyz hoặc Thư viện tầng 2"
+                  placeholder={
+                    groupForm.format === 'Offline'
+                      ? 'VD: Phòng tự học Thư viện HCMUS tầng 2'
+                      : 'VD: meet.google.com/abc-xyz'
+                  }
                   value={groupForm.meeting_link}
                   onChange={(e) => setGroupForm({ ...groupForm, meeting_link: e.target.value })}
                   className="w-full px-3 py-2 border border-slate-300 rounded-lg text-sm focus:outline-none focus:border-[#0f6cbf] focus:ring-2 focus:ring-[#0f6cbf]/15"
@@ -1525,7 +2075,7 @@ export default function CourseDetail({ course, session, profile, onBack, onSelec
                 <label className="block text-xs font-semibold text-slate-700 mb-1">Cách hoạt động của nhóm</label>
                 <textarea
                   rows="2"
-                  placeholder="Mỗi buổi chia nhau sửa 5 bài tập, thảo luận các câu hỏi khó..."
+                  placeholder="Mỗi buổi ôn theo từng chương, sửa bài tập trọng tâm..."
                   value={groupForm.description}
                   onChange={(e) => setGroupForm({ ...groupForm, description: e.target.value })}
                   className="w-full px-3 py-2 border border-slate-300 rounded-lg text-sm focus:outline-none focus:border-[#0f6cbf] focus:ring-2 focus:ring-[#0f6cbf]/15"
@@ -1543,9 +2093,17 @@ export default function CourseDetail({ course, session, profile, onBack, onSelec
                 <button
                   type="submit"
                   disabled={submitting}
-                  className="px-4 py-2 rounded-lg bg-[#0f6cbf] hover:bg-[#0b5aa0] text-white text-xs font-semibold cursor-pointer"
+                  className={`px-4 py-2 rounded-lg text-white text-xs font-semibold cursor-pointer ${
+                    newGroupConflict.hasConflict
+                      ? 'bg-amber-600 hover:bg-amber-700'
+                      : 'bg-[#0f6cbf] hover:bg-[#0b5aa0]'
+                  }`}
                 >
-                  {submitting ? 'Đang tạo...' : 'Tạo nhóm ôn tập'}
+                  {submitting
+                    ? 'Đang tạo...'
+                    : newGroupConflict.hasConflict
+                    ? 'Vẫn tạo nhóm'
+                    : 'Tạo nhóm ôn tập'}
                 </button>
               </div>
             </form>
@@ -1563,7 +2121,7 @@ export default function CourseDetail({ course, session, profile, onBack, onSelec
             className="bg-white border border-slate-200 rounded-2xl shadow-2xl w-full max-w-md p-6 animate-fade-in"
           >
             <div className="flex items-center justify-between pb-3 mb-4 border-b border-slate-200">
-              <h2 className="text-base font-bold text-slate-900">Đóng góp tài liệu môn học</h2>
+              <h2 className="text-base font-bold text-slate-900">Đóng góp tài liệu công khai</h2>
               <button onClick={() => setShowResourceModal(false)} className="text-slate-400 hover:text-slate-700 cursor-pointer">
                 <X className="w-5 h-5" />
               </button>

@@ -1,10 +1,12 @@
-import { useEffect, useState } from 'react'
+import { useEffect, useMemo, useState } from 'react'
 import { supabase } from './supabaseClient'
 import Auth from './components/Auth'
 import Navbar from './components/Navbar'
 import CoursePattern from './components/CoursePattern'
 import CourseDetail from './components/CourseDetail'
 import GroupRoom from './components/GroupRoom'
+import BusySchedulePanel from './components/BusySchedulePanel'
+import { checkScheduleConflicts } from './utils/scheduleConflict'
 import {
   Search,
   Plus,
@@ -20,10 +22,25 @@ import {
   BookOpen,
   Award,
   FileText,
-  MoreVertical,
   HelpCircle,
   History,
+  Building2,
+  UserCheck,
+  BookmarkPlus,
+  BookmarkCheck,
+  ListChecks,
+  AlertCircle,
+  AlertTriangle,
 } from 'lucide-react'
+
+const DEPARTMENTS_ORDER = [
+  'CNTT',
+  'Toán - Tin học',
+  'Vật lý - VLKT',
+  'Hóa học',
+  'Sinh học',
+  'Thỉnh giảng PLĐC',
+]
 
 function extractWeekdays(scheduleText) {
   if (!scheduleText) return []
@@ -103,6 +120,8 @@ export default function App() {
   const [courses, setCourses] = useState([])
   const [allGroups, setAllGroups] = useState([])
   const [myMemberships, setMyMemberships] = useState([])
+  const [myEnrollments, setMyEnrollments] = useState([])
+  const [busySchedules, setBusySchedules] = useState([])
   const [allTips, setAllTips] = useState([])
   const [allResources, setAllResources] = useState([])
 
@@ -111,9 +130,14 @@ export default function App() {
 
   // Lọc & chế độ hiển thị ở "Khóa học của tôi"
   const [searchQuery, setSearchQuery] = useState('')
-  const [courseFilter, setCourseFilter] = useState('all')
-  const [sortBy, setSortBy] = useState('name')
+  const [courseFilter, setCourseFilter] = useState('all') // 'all' | 'enrolled' | 'joined'
+  const [departmentFilter, setDepartmentFilter] = useState('all')
+  const [sortBy, setSortBy] = useState('enrolled') // 'enrolled' | 'name' | 'code'
   const [viewMode, setViewMode] = useState('card')
+
+  // Trạng thái nút đăng ký môn & thông báo nổi (Toast)
+  const [enrollingId, setEnrollingId] = useState(null)
+  const [toast, setToast] = useState(null) // { type: 'success' | 'warn', text: string }
 
   // Ngăn kéo tiện ích cạnh phải & mẹo trợ giúp
   const [drawerOpen, setDrawerOpen] = useState(false)
@@ -128,8 +152,24 @@ export default function App() {
 
   // Hộp thoại thêm môn học
   const [showAddCourse, setShowAddCourse] = useState(false)
-  const [newCourse, setNewCourse] = useState({ code: '', name: '', description: '', credits: 4 })
+  const [newCourse, setNewCourse] = useState({
+    code: '',
+    name: '',
+    department: 'CNTT',
+    description: '',
+    credits: 4,
+  })
   const [courseError, setCourseError] = useState('')
+
+  const showToast = (text, type = 'success') => {
+    setToast({ text, type })
+  }
+
+  useEffect(() => {
+    if (!toast) return
+    const timer = setTimeout(() => setToast(null), 3200)
+    return () => clearTimeout(timer)
+  }, [toast])
 
   useEffect(() => {
     supabase.auth.getSession().then(({ data: { session } }) => {
@@ -167,6 +207,8 @@ export default function App() {
       { data: coursesData },
       { data: groupsData },
       { data: memberData },
+      { data: enrollData },
+      { data: busyData },
       { data: tipsData },
       { data: resourcesData },
     ] = await Promise.all([
@@ -174,10 +216,19 @@ export default function App() {
       supabase.from('courses').select('*').order('code', { ascending: true }),
       supabase.from('study_groups').select('*').order('created_at', { ascending: false }),
       supabase.from('group_members').select('*').eq('user_id', userId),
-      supabase.from('senior_tips').select('id, title, course_id, created_at').order('created_at', { ascending: false }),
+      supabase.from('course_enrollments').select('*').eq('user_id', userId),
+      supabase
+        .from('user_busy_schedules')
+        .select('*')
+        .eq('user_id', userId)
+        .order('day_of_week', { ascending: true }),
+      supabase
+        .from('senior_tips')
+        .select('id, title, course_id, created_at')
+        .order('created_at', { ascending: false }),
       supabase
         .from('resources')
-        .select('id, title, tag, course_id, created_at')
+        .select('id, title, tag, course_id, is_public, created_at')
         .order('created_at', { ascending: false }),
     ])
 
@@ -185,6 +236,8 @@ export default function App() {
     setCourses(coursesData || [])
     setAllGroups(groupsData || [])
     setMyMemberships(memberData || [])
+    setMyEnrollments(enrollData || [])
+    setBusySchedules(busyData || [])
     setAllTips(tipsData || [])
     setAllResources(resourcesData || [])
     setLoadingData(false)
@@ -202,6 +255,8 @@ export default function App() {
     } else {
       setProfile(null)
       setRecentCourseIds([])
+      setMyEnrollments([])
+      setBusySchedules([])
     }
   }, [session])
 
@@ -241,6 +296,7 @@ export default function App() {
       {
         code: newCourse.code.trim().toUpperCase(),
         name: newCourse.name.trim(),
+        department: newCourse.department,
         description: newCourse.description.trim(),
         credits: Number(newCourse.credits) || 4,
       },
@@ -251,8 +307,9 @@ export default function App() {
       return
     }
 
-    setNewCourse({ code: '', name: '', description: '', credits: 4 })
+    setNewCourse({ code: '', name: '', department: 'CNTT', description: '', credits: 4 })
     setShowAddCourse(false)
+    showToast('Đã thêm học phần mới vào danh sách.')
     fetchAllData(session.user.id, true)
   }
 
@@ -260,6 +317,102 @@ export default function App() {
     await supabase.auth.signOut()
     setSelectedCourse(null)
     setSelectedGroup(null)
+  }
+
+  const coursesById = useMemo(() => {
+    const map = {}
+    courses.forEach((c) => {
+      map[c.id] = c
+    })
+    return map
+  }, [courses])
+
+  const courseIndexById = useMemo(() => {
+    const map = {}
+    courses.forEach((c, idx) => {
+      map[c.id] = idx
+    })
+    return map
+  }, [courses])
+
+  const myGroupIds = useMemo(() => new Set(myMemberships.map((m) => m.group_id)), [myMemberships])
+  const myGroups = useMemo(() => allGroups.filter((g) => myGroupIds.has(g.id)), [allGroups, myGroupIds])
+  const myCourseIds = useMemo(() => new Set(myGroups.map((g) => g.course_id)), [myGroups])
+
+  const enrolledCourseIds = useMemo(
+    () => new Set(myEnrollments.map((e) => e.course_id)),
+    [myEnrollments]
+  )
+  const enrollmentsByCourseId = useMemo(() => {
+    const map = {}
+    myEnrollments.forEach((e) => {
+      map[e.course_id] = e
+    })
+    return map
+  }, [myEnrollments])
+
+  // Danh sách các đơn vị/khoa kèm số môn để hiển thị thanh lọc nhanh
+  const departmentStats = useMemo(() => {
+    const counts = {}
+    courses.forEach((c) => {
+      const dept = c.department || 'Khác'
+      counts[dept] = (counts[dept] || 0) + 1
+    })
+    const keys = Object.keys(counts).sort((a, b) => {
+      const ia = DEPARTMENTS_ORDER.indexOf(a)
+      const ib = DEPARTMENTS_ORDER.indexOf(b)
+      if (ia !== -1 && ib !== -1) return ia - ib
+      if (ia !== -1) return -1
+      if (ib !== -1) return 1
+      return a.localeCompare(b, 'vi')
+    })
+    return keys.map((name) => ({ name, count: counts[name] }))
+  }, [courses])
+
+  const handleToggleEnroll = async (course, e) => {
+    if (e) e.stopPropagation()
+    if (!session?.user || !course) return
+
+    const alreadyEnrolled = enrolledCourseIds.has(course.id)
+
+    // Chặn hủy đăng ký môn nếu tài khoản đang là thành viên/mentor nhóm của môn này
+    if (alreadyEnrolled && myCourseIds.has(course.id)) {
+      showToast(
+        `Bạn đang tham gia nhóm của môn ${course.code}. Hãy rời nhóm trước khi hủy đăng ký môn.`,
+        'warn'
+      )
+      return
+    }
+
+    setEnrollingId(course.id)
+    try {
+      if (alreadyEnrolled) {
+        const { error } = await supabase
+          .from('course_enrollments')
+          .delete()
+          .eq('user_id', session.user.id)
+          .eq('course_id', course.id)
+        if (error) throw error
+        showToast(`Đã hủy đăng ký học phần ${course.code} — ${course.name}.`)
+      } else {
+        const defaultLecturer =
+          Array.isArray(course.lecturers) && course.lecturers.length > 0 ? course.lecturers[0] : null
+        const { error } = await supabase.from('course_enrollments').insert([
+          {
+            user_id: session.user.id,
+            course_id: course.id,
+            selected_lecturer: defaultLecturer,
+          },
+        ])
+        if (error) throw error
+        showToast(`Đã đăng ký môn ${course.code} — ${course.name}. Bạn có thể tham gia nhóm của môn này!`)
+      }
+      await fetchAllData(session.user.id, true)
+    } catch {
+      showToast('Không thể cập nhật trạng thái đăng ký môn. Vui lòng thử lại.', 'warn')
+    } finally {
+      setEnrollingId(null)
+    }
   }
 
   if (loadingAuth) {
@@ -270,18 +423,10 @@ export default function App() {
     return <Auth />
   }
 
-  const coursesById = {}
-  const courseIndexById = {}
-  courses.forEach((c, idx) => {
-    coursesById[c.id] = c
-    courseIndexById[c.id] = idx
-  })
+  // Chỉ tính tài liệu công khai (is_public !== false) cho chỉ số toàn môn & chuông thông báo
+  const publicResources = allResources.filter((r) => r.is_public !== false)
 
-  const myGroupIds = new Set(myMemberships.map((m) => m.group_id))
-  const myGroups = allGroups.filter((g) => myGroupIds.has(g.id))
-  const myCourseIds = new Set(myGroups.map((g) => g.course_id))
-
-  // 3 môn truy cập gần đây (nếu chưa truy cập môn nào thì lấy tối đa 3 môn đầu tiên có nhóm)
+  // 3 môn truy cập gần đây
   const recentCourses = recentCourseIds.map((id) => coursesById[id]).filter(Boolean)
 
   // Danh sách thông báo cho chuông góc phải
@@ -294,7 +439,7 @@ export default function App() {
       created_at: t.created_at,
       course: coursesById[t.course_id],
     })),
-    ...allResources.slice(0, 6).map((r) => ({
+    ...publicResources.slice(0, 6).map((r) => ({
       id: `res-${r.id}`,
       type: 'resource',
       title: `Tài liệu mới [${r.tag}]: ${r.title}`,
@@ -308,11 +453,30 @@ export default function App() {
 
   const displayedCourses = courses
     .filter((c) => {
+      if (courseFilter === 'enrolled' && !enrolledCourseIds.has(c.id)) return false
       if (courseFilter === 'joined' && !myCourseIds.has(c.id)) return false
-      const q = searchQuery.toLowerCase()
-      return c.name.toLowerCase().includes(q) || c.code.toLowerCase().includes(q)
+      if (departmentFilter !== 'all' && (c.department || 'Khác') !== departmentFilter) return false
+
+      const q = searchQuery.trim().toLowerCase()
+      if (!q) return true
+      const lecturersStr = Array.isArray(c.lecturers) ? c.lecturers.join(' ').toLowerCase() : ''
+      const deptStr = (c.department || '').toLowerCase()
+      return (
+        c.name.toLowerCase().includes(q) ||
+        c.code.toLowerCase().includes(q) ||
+        deptStr.includes(q) ||
+        lecturersStr.includes(q)
+      )
     })
-    .sort((a, b) => (sortBy === 'code' ? a.code.localeCompare(b.code) : a.name.localeCompare(b.name, 'vi')))
+    .sort((a, b) => {
+      if (sortBy === 'enrolled') {
+        const aEn = enrolledCourseIds.has(a.id) ? 0 : 1
+        const bEn = enrolledCourseIds.has(b.id) ? 0 : 1
+        if (aEn !== bEn) return aEn - bEn
+        return a.name.localeCompare(b.name, 'vi')
+      }
+      return sortBy === 'code' ? a.code.localeCompare(b.code) : a.name.localeCompare(b.name, 'vi')
+    })
 
   const filteredTimelineGroups = myGroups.filter((g) => {
     const q = timelineSearch.toLowerCase()
@@ -346,7 +510,28 @@ export default function App() {
         myGroups={myGroups}
         coursesById={coursesById}
         notifications={notifications}
+        enrolledCourseIds={enrolledCourseIds}
       />
+
+      {/* Thông báo nổi (Toast) khi đăng ký/hủy môn */}
+      {toast && (
+        <div className="fixed bottom-5 left-1/2 -translate-x-1/2 z-50 animate-fade-in">
+          <div
+            className={`px-4 py-2.5 rounded-xl shadow-xl border text-xs sm:text-[13px] font-medium flex items-center gap-2 ${
+              toast.type === 'warn'
+                ? 'bg-amber-50 border-amber-300 text-amber-900'
+                : 'bg-[#003575] border-[#0f6cbf] text-white'
+            }`}
+          >
+            {toast.type === 'warn' ? (
+              <AlertCircle className="w-4 h-4 text-amber-600 shrink-0" />
+            ) : (
+              <CheckCircle2 className="w-4 h-4 text-emerald-300 shrink-0" />
+            )}
+            <span>{toast.text}</span>
+          </div>
+        </div>
+      )}
 
       {/* Nút cạnh phải mở nhanh ngăn kéo giống Moodle HCMUS */}
       <button
@@ -367,32 +552,46 @@ export default function App() {
           </div>
           {myGroups.length === 0 ? (
             <p className="text-xs text-slate-500 leading-relaxed">
-              Bạn chưa đăng ký nhóm nào. Chọn một môn trong <strong>Khóa học của tôi</strong> để tham gia.
+              Bạn chưa đăng ký nhóm nào. Đăng ký học phần và chọn một môn trong <strong>Khóa học của tôi</strong> để tham gia.
             </p>
           ) : (
             <div className="space-y-2.5">
-              {myGroups.map((g) => (
-                <button
-                  key={g.id}
-                  onClick={() => {
-                    const c = coursesById[g.course_id]
-                    if (c) {
-                      handleOpenCourse(c)
-                      setSelectedGroup(g)
-                    }
-                    setDrawerOpen(false)
-                  }}
-                  className="w-full text-left p-3 rounded-xl border border-slate-200 hover:border-[#0f6cbf] hover:bg-[#f5f9fe] transition cursor-pointer"
-                >
-                  <div className="text-[11px] font-mono font-semibold text-[#0f6cbf]">
-                    {coursesById[g.course_id]?.code}
-                  </div>
-                  <div className="text-[13px] font-semibold text-slate-900 mt-0.5">{g.name}</div>
-                  <div className="text-[11px] text-slate-500 mt-1 flex items-center gap-1">
-                    <Clock className="w-3 h-3" /> {g.schedule_text}
-                  </div>
-                </button>
-              ))}
+              {myGroups.map((g) => {
+                const conflict = checkScheduleConflicts(g, busySchedules, myGroups, g.id)
+                return (
+                  <button
+                    key={g.id}
+                    onClick={() => {
+                      const c = coursesById[g.course_id]
+                      if (c) {
+                        handleOpenCourse(c)
+                        setSelectedGroup(g)
+                      }
+                      setDrawerOpen(false)
+                    }}
+                    className={`w-full text-left p-3 rounded-xl border transition cursor-pointer ${
+                      conflict.hasConflict
+                        ? 'border-red-300 bg-red-50/40 hover:border-red-500'
+                        : 'border-slate-200 hover:border-[#0f6cbf] hover:bg-[#f5f9fe]'
+                    }`}
+                  >
+                    <div className="flex items-center justify-between gap-2 text-[11px] font-mono font-semibold text-[#0f6cbf]">
+                      <span>{coursesById[g.course_id]?.code}</span>
+                      {conflict.hasConflict ? (
+                        <span className="inline-flex items-center gap-0.5 text-red-600 font-sans">
+                          <AlertTriangle className="w-3 h-3" /> Trùng lịch
+                        </span>
+                      ) : (
+                        g.group_code && <span className="text-slate-400">{g.group_code}</span>
+                      )}
+                    </div>
+                    <div className="text-[13px] font-semibold text-slate-900 mt-0.5">{g.name}</div>
+                    <div className="text-[11px] text-slate-500 mt-1 flex items-center gap-1">
+                      <Clock className="w-3 h-3" /> {g.schedule_text}
+                    </div>
+                  </button>
+                )
+              })}
             </div>
           )}
         </aside>
@@ -409,6 +608,11 @@ export default function App() {
                 course={selectedCourse}
                 session={session}
                 profile={profile}
+                isEnrolled={enrolledCourseIds.has(selectedCourse.id)}
+                enrollment={enrollmentsByCourseId[selectedCourse.id] || null}
+                busySchedules={busySchedules}
+                allMyGroups={myGroups}
+                onToggleEnroll={() => handleToggleEnroll(selectedCourse)}
                 onBack={() => {
                   setSelectedCourse(null)
                   fetchAllData(session.user.id, true)
@@ -421,6 +625,8 @@ export default function App() {
                 group={selectedGroup}
                 session={session}
                 profile={profile}
+                busySchedules={busySchedules}
+                allMyGroups={myGroups}
                 onBackToCourse={() => {
                   setSelectedGroup(null)
                   fetchAllData(session.user.id, true)
@@ -440,7 +646,10 @@ export default function App() {
             /* ==================== TRANG CHỦ ==================== */
             <div className="space-y-6 animate-fade-in">
               <div>
-                <div className="text-sm font-semibold text-[#0f6cbf]">Study Connect · HCMUS</div>
+                <div className="text-sm font-semibold text-[#0f6cbf]">
+                  Study Connect · HCMUS{profile?.mssv ? ` · MSSV ${profile.mssv}` : ''}
+                  {profile?.class_name ? ` · ${profile.class_name}` : ''}
+                </div>
                 <h1 className="text-2xl sm:text-[28px] font-bold text-[#1d2125] mt-0.5 tracking-tight">
                   Chào mừng quay trở lại, {(profile?.full_name || 'SINH VIÊN').toUpperCase()}!
                 </h1>
@@ -479,20 +688,20 @@ export default function App() {
                 <div className="relative z-10 px-6 sm:px-10 py-10 sm:py-12 flex flex-col md:flex-row md:items-end justify-between gap-6">
                   <div className="max-w-2xl">
                     <div className="inline-flex items-center gap-2 px-3 py-1 rounded-full bg-white/12 border border-white/20 text-xs font-medium text-sky-100 mb-4">
-                      Học kỳ 1 · Năm học 2026–2027
+                      20 Học phần chuẩn HCMUS · HK1 2026–2027
                     </div>
                     <h2 className="text-2xl sm:text-3xl font-bold leading-snug tracking-tight">
                       Không gian kết nối học nhóm &amp; cố vấn môn học từ khóa trên
                     </h2>
                     <p className="text-sm sm:text-[15px] text-sky-100/95 mt-3 leading-relaxed">
-                      Tự chọn nhóm ôn tập cùng môn, thống nhất khung giờ rảnh minh bạch và học hỏi lộ trình môn học từ những anh chị đã đi qua.
+                      Đăng ký các học phần đang học, theo dõi đề cương 5 chương, chọn nhóm ôn tập không trùng lịch và nhận kinh nghiệm thực chiến từ Mentor.
                     </p>
                     <div className="flex flex-wrap gap-3 mt-6">
                       <button
                         onClick={() => handleNavigate('courses')}
                         className="px-4 py-2.5 rounded-lg bg-white text-[#004494] hover:bg-sky-50 font-semibold text-sm transition cursor-pointer inline-flex items-center gap-2 shadow-xs"
                       >
-                        <span>Khám phá các môn học</span>
+                        <span>Khám phá {courses.length} môn học</span>
                         <ArrowRight className="w-4 h-4" />
                       </button>
                       <button
@@ -500,7 +709,7 @@ export default function App() {
                         className="px-4 py-2.5 rounded-lg bg-white/12 hover:bg-white/20 border border-white/30 text-white font-medium text-sm transition cursor-pointer inline-flex items-center gap-2"
                       >
                         <Calendar className="w-4 h-4" />
-                        <span>Mở lịch học tháng này</span>
+                        <span>Quản lý lịch bận &amp; lịch nhóm</span>
                       </button>
                     </div>
                   </div>
@@ -511,18 +720,25 @@ export default function App() {
                 </div>
               </div>
 
-              {/* 3 khối chỉ số */}
-              <div className="grid grid-cols-1 sm:grid-cols-3 gap-4 pt-1">
+              {/* 4 khối chỉ số */}
+              <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4 pt-1">
                 <button
-                  onClick={() => handleNavigate('courses')}
+                  onClick={() => {
+                    setCourseFilter('enrolled')
+                    setDepartmentFilter('all')
+                    handleNavigate('courses')
+                  }}
                   className="text-left p-5 rounded-xl border border-slate-200 hover:border-[#0f6cbf] bg-white transition flex items-center justify-between group cursor-pointer"
                 >
                   <div>
-                    <div className="text-xs font-medium text-slate-500">Môn học đang hoạt động</div>
-                    <div className="text-2xl font-bold text-slate-900 mt-1 tabular-nums">{courses.length}</div>
+                    <div className="text-xs font-medium text-slate-500">Học phần đang đăng ký</div>
+                    <div className="text-2xl font-bold text-slate-900 mt-1 tabular-nums">
+                      {enrolledCourseIds.size}
+                      <span className="text-sm font-medium text-slate-400">/{courses.length}</span>
+                    </div>
                   </div>
                   <div className="w-10 h-10 rounded-full bg-[#e8f1fb] text-[#0f6cbf] flex items-center justify-center group-hover:scale-105 transition">
-                    <BookOpen className="w-5 h-5" />
+                    <BookmarkCheck className="w-5 h-5" />
                   </div>
                 </button>
 
@@ -531,7 +747,7 @@ export default function App() {
                   className="text-left p-5 rounded-xl border border-slate-200 hover:border-[#0f6cbf] bg-white transition flex items-center justify-between group cursor-pointer"
                 >
                   <div>
-                    <div className="text-xs font-medium text-slate-500">Nhóm ôn tập bạn tham gia</div>
+                    <div className="text-xs font-medium text-slate-500">Nhóm ôn tập tham gia</div>
                     <div className="text-2xl font-bold text-slate-900 mt-1 tabular-nums">{myGroups.length}</div>
                   </div>
                   <div className="w-10 h-10 rounded-full bg-emerald-50 text-emerald-700 flex items-center justify-center group-hover:scale-105 transition">
@@ -540,20 +756,39 @@ export default function App() {
                 </button>
 
                 <button
-                  onClick={() => handleNavigate('courses')}
+                  onClick={() => {
+                    setCourseFilter('all')
+                    handleNavigate('courses')
+                  }}
                   className="text-left p-5 rounded-xl border border-slate-200 hover:border-[#0f6cbf] bg-white transition flex items-center justify-between group cursor-pointer"
                 >
                   <div>
-                    <div className="text-xs font-medium text-slate-500">Kinh nghiệm từ khóa trên</div>
+                    <div className="text-xs font-medium text-slate-500">Kinh nghiệm từ Mentor</div>
                     <div className="text-2xl font-bold text-slate-900 mt-1 tabular-nums">{allTips.length}</div>
                   </div>
                   <div className="w-10 h-10 rounded-full bg-amber-50 text-amber-600 flex items-center justify-center group-hover:scale-105 transition">
                     <Award className="w-5 h-5" />
                   </div>
                 </button>
+
+                <button
+                  onClick={() => {
+                    setCourseFilter('all')
+                    handleNavigate('courses')
+                  }}
+                  className="text-left p-5 rounded-xl border border-slate-200 hover:border-[#0f6cbf] bg-white transition flex items-center justify-between group cursor-pointer"
+                >
+                  <div>
+                    <div className="text-xs font-medium text-slate-500">Tài liệu công khai</div>
+                    <div className="text-2xl font-bold text-slate-900 mt-1 tabular-nums">{publicResources.length}</div>
+                  </div>
+                  <div className="w-10 h-10 rounded-full bg-indigo-50 text-indigo-600 flex items-center justify-center group-hover:scale-105 transition">
+                    <FileText className="w-5 h-5" />
+                  </div>
+                </button>
               </div>
 
-              {/* Lối tắt Môn truy cập gần đây trên Trang chủ (nếu đã mở ít nhất 1 môn) */}
+              {/* Lối tắt Môn truy cập gần đây trên Trang chủ */}
               {recentCourses.length > 0 && (
                 <section className="pt-2">
                   <div className="flex items-center justify-between mb-3">
@@ -587,7 +822,9 @@ export default function App() {
                               <div className="text-[13px] font-semibold text-[#0f6cbf] group-hover:underline truncate uppercase">
                                 {course.name}
                               </div>
-                              <div className="text-[11px] text-slate-500 mt-0.5">{groupCount} nhóm ôn tập</div>
+                              <div className="text-[11px] text-slate-500 mt-0.5">
+                                {course.department} · {groupCount} nhóm ôn tập
+                              </div>
                             </div>
                             <ArrowRight className="w-4 h-4 text-slate-400 group-hover:text-[#0f6cbf] group-hover:translate-x-0.5 transition shrink-0" />
                           </div>
@@ -599,7 +836,7 @@ export default function App() {
               )}
             </div>
           ) : activeNav === 'dashboard' ? (
-            /* ==================== TRANG TỔNG QUAN (TRUY CẬP GẦN ĐÂY + MỐC THỜI GIAN + LỊCH) ==================== */
+            /* ==================== TRANG TỔNG QUAN ==================== */
             <div className="space-y-7 animate-fade-in">
               <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2">
                 <h1 className="text-[26px] font-bold text-[#1d2125] tracking-tight">Trang tổng quan</h1>
@@ -608,11 +845,27 @@ export default function App() {
                   <kbd className="px-1.5 py-0.5 rounded bg-slate-100 border border-slate-300 font-mono text-[11px] text-slate-700">
                     Ctrl + K
                   </kbd>{' '}
-                  để nhảy nhanh tới bất kỳ môn học nào
+                  để tìm nhanh theo môn học hoặc tên giảng viên
                 </span>
               </div>
 
-              {/* KHỐI 1: CÁC KHÓA HỌC ĐÃ TRUY CẬP GẦN ĐÂY (ĐẶC TRƯNG MOODLE DASHBOARD) */}
+              {/* KHỐI 1: LỊCH BẬN CÁ NHÂN & KIỂM TRA XUNG ĐỘT TUẦN */}
+              <BusySchedulePanel
+                userId={session.user.id}
+                busySchedules={busySchedules}
+                myGroups={myGroups}
+                coursesById={coursesById}
+                onSchedulesChange={() => fetchAllData(session.user.id, true)}
+                onOpenGroup={(g) => {
+                  const c = coursesById[g.course_id]
+                  if (c) {
+                    handleOpenCourse(c)
+                    setSelectedGroup(g)
+                  }
+                }}
+              />
+
+              {/* KHỐI 2: CÁC KHÓA HỌC ĐÃ TRUY CẬP GẦN ĐÂY */}
               <section className="border border-slate-200 rounded-xl p-5 sm:p-6">
                 <div className="flex items-center justify-between mb-4">
                   <h2 className="text-base font-semibold text-[#1d2125] flex items-center gap-2">
@@ -623,7 +876,7 @@ export default function App() {
                     onClick={() => handleNavigate('courses')}
                     className="text-xs font-medium text-[#0f6cbf] hover:underline cursor-pointer"
                   >
-                    Tất cả môn học
+                    Tất cả {courses.length} môn học
                   </button>
                 </div>
 
@@ -637,6 +890,7 @@ export default function App() {
                       const idx = courseIndexById[course.id] ?? 0
                       const groupCount = allGroups.filter((g) => g.course_id === course.id).length
                       const hasJoined = myCourseIds.has(course.id)
+                      const isEnrolled = enrolledCourseIds.has(course.id)
 
                       return (
                         <article
@@ -653,7 +907,7 @@ export default function App() {
                                 {course.name} - {course.code}
                               </h3>
                               <p className="text-[11.5px] text-slate-500 mt-1">
-                                26-27/HK1 · {course.credits} tín chỉ
+                                {course.department || 'HCMUS'} · {course.credits} tín chỉ
                               </p>
                             </div>
                           </div>
@@ -663,6 +917,8 @@ export default function App() {
                               <span className="text-emerald-700 font-semibold inline-flex items-center gap-1">
                                 <CheckCircle2 className="w-3 h-3" /> Đã có nhóm
                               </span>
+                            ) : isEnrolled ? (
+                              <span className="text-[#0f6cbf] font-semibold">Đã đăng ký môn</span>
                             ) : (
                               <span className="text-[#0f6cbf] font-medium">Mở lại →</span>
                             )}
@@ -674,7 +930,7 @@ export default function App() {
                 )}
               </section>
 
-              {/* KHỐI 2: MỐC THỜI GIAN */}
+              {/* KHỐI 3: MỐC THỜI GIAN */}
               <section className="border border-slate-200 rounded-xl p-5 sm:p-6">
                 <h2 className="text-base font-semibold text-[#1d2125] mb-4">Mốc thời gian</h2>
 
@@ -695,7 +951,7 @@ export default function App() {
 
                 {filteredTimelineGroups.length === 0 ? (
                   <div className="py-8 text-center text-sm text-slate-500">
-                    Chưa có lịch học nhóm nào sắp diễn ra. Hãy đăng ký tham gia nhóm trong mục{' '}
+                    Chưa có lịch học nhóm nào sắp diễn ra. Hãy đăng ký môn và tham gia nhóm trong mục{' '}
                     <button
                       onClick={() => handleNavigate('courses')}
                       className="text-[#0f6cbf] font-medium hover:underline cursor-pointer"
@@ -708,27 +964,48 @@ export default function App() {
                   <div className="divide-y divide-slate-200">
                     {filteredTimelineGroups.map((g) => {
                       const course = coursesById[g.course_id]
+                      const conflict = checkScheduleConflicts(g, busySchedules, myGroups, g.id)
                       return (
                         <div
                           key={g.id}
-                          className="py-3.5 flex flex-col sm:flex-row sm:items-center justify-between gap-3 hover:bg-slate-50/70 px-2 rounded-lg transition"
+                          className={`py-3.5 flex flex-col sm:flex-row sm:items-center justify-between gap-3 px-2 rounded-lg transition ${
+                            conflict.hasConflict ? 'bg-red-50/50 hover:bg-red-50' : 'hover:bg-slate-50/70'
+                          }`}
                         >
                           <div className="flex items-start gap-3">
-                            <div className="w-9 h-9 rounded-lg bg-[#e8f1fb] text-[#0f6cbf] flex items-center justify-center shrink-0 mt-0.5">
-                              <Clock className="w-4 h-4" />
+                            <div
+                              className={`w-9 h-9 rounded-lg flex items-center justify-center shrink-0 mt-0.5 ${
+                                conflict.hasConflict
+                                  ? 'bg-red-100 text-red-600'
+                                  : 'bg-[#e8f1fb] text-[#0f6cbf]'
+                              }`}
+                            >
+                              {conflict.hasConflict ? (
+                                <AlertTriangle className="w-4 h-4" />
+                              ) : (
+                                <Clock className="w-4 h-4" />
+                              )}
                             </div>
                             <div>
-                              <button
-                                onClick={() => {
-                                  if (course) {
-                                    handleOpenCourse(course)
-                                    setSelectedGroup(g)
-                                  }
-                                }}
-                                className="font-semibold text-[14px] text-[#0f6cbf] hover:underline text-left cursor-pointer"
-                              >
-                                {g.name}
-                              </button>
+                              <div className="flex flex-wrap items-center gap-2">
+                                <button
+                                  onClick={() => {
+                                    if (course) {
+                                      handleOpenCourse(course)
+                                      setSelectedGroup(g)
+                                    }
+                                  }}
+                                  className="font-semibold text-[14px] text-[#0f6cbf] hover:underline text-left cursor-pointer"
+                                >
+                                  {g.group_code ? `[${g.group_code}] ` : ''}
+                                  {g.name}
+                                </button>
+                                {conflict.hasConflict && (
+                                  <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full bg-red-100 border border-red-300 text-red-700 text-[10.5px] font-bold">
+                                    <AlertTriangle className="w-3 h-3" /> Trùng lịch bận
+                                  </span>
+                                )}
+                              </div>
                               <div className="text-xs text-slate-500 mt-0.5">
                                 {course?.name} — {course?.code} · {g.format}
                               </div>
@@ -745,7 +1022,7 @@ export default function App() {
                                 setSelectedGroup(g)
                               }
                             }}
-                            className="self-start sm:self-center px-3 py-1.5 rounded-md border border-slate-300 text-xs font-medium text-slate-700 hover:border-[#0f6cbf] hover:text-[#0f6cbf] transition cursor-pointer shrink-0"
+                            className="self-start sm:self-center px-3 py-1.5 rounded-md border border-slate-300 bg-white text-xs font-medium text-slate-700 hover:border-[#0f6cbf] hover:text-[#0f6cbf] transition cursor-pointer shrink-0"
                           >
                             Vào phòng nhóm
                           </button>
@@ -756,7 +1033,7 @@ export default function App() {
                 )}
               </section>
 
-              {/* KHỐI 3: LỊCH THÁNG */}
+              {/* KHỐI 4: LỊCH THÁNG */}
               <section className="border border-slate-200 rounded-xl p-5 sm:p-6">
                 <div className="flex flex-wrap items-center justify-between gap-3 mb-5">
                   <h2 className="text-base font-semibold text-[#1d2125]">
@@ -851,29 +1128,80 @@ export default function App() {
               </section>
             </div>
           ) : (
-            /* ==================== KHÓA HỌC CỦA TÔI ==================== */
+            /* ==================== KHÓA HỌC CỦA TÔI (20 MÔN + LỌC KHOA + ĐĂNG KÝ MÔN) ==================== */
             <div className="animate-fade-in">
               <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4 mb-2">
-                <h1 className="text-[26px] font-bold text-[#1d2125] tracking-tight">Khóa học của tôi</h1>
+                <div>
+                  <h1 className="text-[26px] font-bold text-[#1d2125] tracking-tight">Khóa học của tôi</h1>
+                  <p className="text-[13.5px] text-slate-500 mt-0.5">
+                    Đang đăng ký <strong className="text-[#0f6cbf]">{enrolledCourseIds.size}</strong> / {courses.length} học phần HCMUS · Tham gia{' '}
+                    <strong className="text-emerald-700">{myGroups.length}</strong> nhóm ôn tập
+                  </p>
+                </div>
                 <button
                   onClick={() => setShowAddCourse(true)}
-                  className="inline-flex items-center justify-center gap-1.5 px-3.5 py-2 rounded-lg bg-[#0f6cbf] hover:bg-[#0b5aa0] text-white text-sm font-medium transition cursor-pointer shrink-0"
+                  className="inline-flex items-center justify-center gap-1.5 px-3.5 py-2 rounded-lg bg-[#0f6cbf] hover:bg-[#0b5aa0] text-white text-sm font-medium transition cursor-pointer shrink-0 self-start sm:self-center"
                 >
                   <Plus className="w-4 h-4" />
                   <span>Thêm môn học</span>
                 </button>
               </div>
 
-              <p className="text-[15px] font-medium text-slate-600 mb-5">Tổng quan về khóa học</p>
+              {/* Thanh lọc nhanh theo 6 Đơn vị / Khoa */}
+              <div className="flex flex-wrap items-center gap-2 mt-4 mb-4">
+                <button
+                  onClick={() => setDepartmentFilter('all')}
+                  className={`px-3 py-1.5 rounded-full text-xs font-semibold border transition cursor-pointer inline-flex items-center gap-1.5 ${
+                    departmentFilter === 'all'
+                      ? 'bg-[#004494] text-white border-[#004494]'
+                      : 'bg-white text-slate-600 border-slate-300 hover:border-[#0f6cbf] hover:text-[#0f6cbf]'
+                  }`}
+                >
+                  <Building2 className="w-3.5 h-3.5" />
+                  <span>Tất cả đơn vị</span>
+                  <span
+                    className={`px-1.5 py-0.2 rounded-full text-[10.5px] tabular-nums ${
+                      departmentFilter === 'all' ? 'bg-white/20 text-white' : 'bg-slate-100 text-slate-600'
+                    }`}
+                  >
+                    {courses.length}
+                  </span>
+                </button>
 
-              {/* Thanh công cụ lọc / tìm kiếm / sắp xếp / dạng xem */}
+                {departmentStats.map((dept) => {
+                  const active = departmentFilter === dept.name
+                  return (
+                    <button
+                      key={dept.name}
+                      onClick={() => setDepartmentFilter(active ? 'all' : dept.name)}
+                      className={`px-3 py-1.5 rounded-full text-xs font-medium border transition cursor-pointer inline-flex items-center gap-1.5 ${
+                        active
+                          ? 'bg-[#0f6cbf] text-white border-[#0f6cbf]'
+                          : 'bg-white text-slate-700 border-slate-300 hover:border-[#0f6cbf] hover:text-[#0f6cbf]'
+                      }`}
+                    >
+                      <span>{dept.name}</span>
+                      <span
+                        className={`px-1.5 py-0.2 rounded-full text-[10.5px] tabular-nums ${
+                          active ? 'bg-white/20 text-white' : 'bg-slate-100 text-slate-500'
+                        }`}
+                      >
+                        {dept.count}
+                      </span>
+                    </button>
+                  )
+                })}
+              </div>
+
+              {/* Thanh công cụ lọc phạm vi / tìm kiếm / sắp xếp / dạng xem */}
               <div className="flex flex-wrap items-center gap-2.5 pb-6 mb-6 border-b border-slate-200">
                 <select
                   value={courseFilter}
                   onChange={(e) => setCourseFilter(e.target.value)}
                   className="px-3 py-2 rounded-md border border-slate-300 bg-white text-[13px] text-slate-700 focus:outline-none focus:border-[#0f6cbf]"
                 >
-                  <option value="all">Tất cả ({courses.length})</option>
+                  <option value="all">Tất cả môn ({courses.length})</option>
+                  <option value="enrolled">Môn đang đăng ký ({enrolledCourseIds.size})</option>
                   <option value="joined">Đã có nhóm ({myCourseIds.size})</option>
                 </select>
 
@@ -883,7 +1211,7 @@ export default function App() {
                     type="text"
                     value={searchQuery}
                     onChange={(e) => setSearchQuery(e.target.value)}
-                    placeholder="Tìm kiếm tên môn hoặc mã môn..."
+                    placeholder="Tìm tên môn, mã môn, khoa hoặc tên giảng viên..."
                     className="w-full pl-9 pr-3 py-2 bg-white border border-slate-300 rounded-md text-[13px] focus:outline-none focus:border-[#0f6cbf]"
                   />
                 </div>
@@ -893,6 +1221,7 @@ export default function App() {
                   onChange={(e) => setSortBy(e.target.value)}
                   className="px-3 py-2 rounded-md border border-slate-300 bg-white text-[13px] text-slate-700 focus:outline-none focus:border-[#0f6cbf]"
                 >
+                  <option value="enrolled">Ưu tiên môn đang học</option>
                   <option value="name">Sắp xếp theo tên khóa học</option>
                   <option value="code">Sắp xếp theo mã môn</option>
                 </select>
@@ -909,7 +1238,19 @@ export default function App() {
 
               {displayedCourses.length === 0 ? (
                 <div className="py-12 text-center border border-dashed border-slate-300 rounded-xl text-sm text-slate-500">
-                  Không tìm thấy môn học nào khớp với bộ lọc hiện tại.
+                  Không tìm thấy môn học nào khớp với bộ lọc hiện tại.{' '}
+                  {(departmentFilter !== 'all' || courseFilter !== 'all' || searchQuery) && (
+                    <button
+                      onClick={() => {
+                        setDepartmentFilter('all')
+                        setCourseFilter('all')
+                        setSearchQuery('')
+                      }}
+                      className="text-[#0f6cbf] font-semibold hover:underline cursor-pointer"
+                    >
+                      Xóa bộ lọc
+                    </button>
+                  )}
                 </div>
               ) : viewMode === 'card' ? (
                 <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-5">
@@ -917,38 +1258,67 @@ export default function App() {
                     const idx = courseIndexById[course.id] ?? 0
                     const groupCount = allGroups.filter((g) => g.course_id === course.id).length
                     const tipCount = allTips.filter((t) => t.course_id === course.id).length
-                    const resCount = allResources.filter((r) => r.course_id === course.id).length
+                    const resCount = publicResources.filter((r) => r.course_id === course.id).length
                     const hasJoined = myCourseIds.has(course.id)
+                    const isEnrolled = enrolledCourseIds.has(course.id)
+                    const lecturers = Array.isArray(course.lecturers) ? course.lecturers : []
+                    const chapters = Array.isArray(course.chapters) ? course.chapters : []
 
                     return (
                       <article
                         key={course.id}
                         onClick={() => handleOpenCourse(course)}
-                        className="bg-white border border-[#d9e2ec] hover:border-[#0f6cbf] hover:shadow-[0_6px_20px_rgba(15,108,191,0.1)] rounded-xl overflow-hidden transition duration-200 cursor-pointer flex flex-col justify-between group"
+                        className={`bg-white border rounded-xl overflow-hidden transition duration-200 cursor-pointer flex flex-col justify-between group ${
+                          isEnrolled
+                            ? 'border-[#b8d4f0] hover:border-[#0f6cbf] hover:shadow-[0_6px_20px_rgba(15,108,191,0.12)]'
+                            : 'border-[#d9e2ec] hover:border-[#0f6cbf] hover:shadow-[0_6px_20px_rgba(15,108,191,0.1)]'
+                        }`}
                       >
                         <div>
-                          <CoursePattern index={idx} code={course.code} />
+                          <div className="relative">
+                            <CoursePattern index={idx} code={course.code} />
+                            <span className="absolute top-2.5 right-2.5 px-2 py-0.5 rounded-md bg-white/90 backdrop-blur-xs border border-slate-200/80 text-[10.5px] font-semibold text-slate-700 shadow-2xs">
+                              {course.department || 'HCMUS'}
+                            </span>
+                          </div>
 
                           <div className="p-4">
                             <div className="flex items-start justify-between gap-2">
                               <h2 className="text-[14px] font-semibold text-[#0f6cbf] group-hover:underline leading-snug uppercase">
                                 {course.name} - {course.code}
                               </h2>
-                              <MoreVertical className="w-4 h-4 text-slate-400 shrink-0 mt-0.5" />
                             </div>
 
-                            <p className="text-[12px] text-slate-500 mt-1">
-                              26-27/HK1 · {course.credits} tín chỉ
-                            </p>
+                            <div className="flex flex-wrap items-center gap-x-2 gap-y-1 text-[11.5px] text-slate-500 mt-1.5">
+                              <span>{course.credits} tín chỉ</span>
+                              {chapters.length > 0 && (
+                                <>
+                                  <span>·</span>
+                                  <span className="inline-flex items-center gap-1">
+                                    <ListChecks className="w-3 h-3 text-slate-400" />
+                                    {chapters.length} chương
+                                  </span>
+                                </>
+                              )}
+                            </div>
 
-                            <p className="text-[12.5px] text-slate-600 line-clamp-2 mt-2.5 leading-relaxed">
-                              {course.description || 'Không gian ôn tập và chia sẻ kiến thức môn học.'}
-                            </p>
+                            {lecturers.length > 0 ? (
+                              <p className="text-[12px] text-slate-600 mt-2 line-clamp-1 flex items-center gap-1.5">
+                                <UserCheck className="w-3.5 h-3.5 text-slate-400 shrink-0" />
+                                <span className="truncate">
+                                  GV: {lecturers[0]}
+                                  {lecturers.length > 1 ? ` (+${lecturers.length - 1})` : ''}
+                                </span>
+                              </p>
+                            ) : (
+                              <p className="text-[12.5px] text-slate-600 line-clamp-1 mt-2">
+                                {course.description || 'Không gian ôn tập và chia sẻ kiến thức môn học.'}
+                              </p>
+                            )}
                           </div>
                         </div>
 
-                        <div className="px-4 py-3 border-t border-slate-100 bg-slate-50/40 space-y-2">
-                          {/* Chỉ số hoạt động thực tế của môn */}
+                        <div className="px-4 py-3 border-t border-slate-100 bg-slate-50/40 space-y-2.5">
                           <div className="flex items-center gap-3 text-[11.5px] text-slate-500 tabular-nums">
                             <span className="inline-flex items-center gap-1">
                               <Users className="w-3.5 h-3.5 text-[#0f6cbf]" /> {groupCount} nhóm
@@ -961,16 +1331,31 @@ export default function App() {
                             </span>
                           </div>
 
-                          {/* Thanh trạng thái tham gia kiểu Moodle Progress Bar */}
-                          <div className="flex items-center justify-between pt-1 text-[11.5px]">
-                            {hasJoined ? (
-                              <span className="inline-flex items-center gap-1 text-emerald-700 font-semibold">
-                                <CheckCircle2 className="w-3.5 h-3.5" /> Đã tham gia nhóm
-                              </span>
-                            ) : (
-                              <span className="text-slate-400">Chưa tham gia nhóm</span>
-                            )}
-                            <span className="text-[#0f6cbf] font-medium group-hover:translate-x-0.5 transition-transform inline-flex items-center gap-1">
+                          <div className="flex items-center justify-between gap-2 pt-1">
+                            <button
+                              type="button"
+                              disabled={enrollingId === course.id}
+                              onClick={(e) => handleToggleEnroll(course, e)}
+                              className={`inline-flex items-center gap-1 px-2.5 py-1 rounded-md text-[11.5px] font-semibold border transition cursor-pointer ${
+                                isEnrolled
+                                  ? 'bg-emerald-50 border-emerald-200 text-emerald-700 hover:bg-emerald-100'
+                                  : 'bg-white border-slate-300 text-slate-700 hover:border-[#0f6cbf] hover:text-[#0f6cbf]'
+                              }`}
+                            >
+                              {isEnrolled ? (
+                                <>
+                                  <BookmarkCheck className="w-3.5 h-3.5" />
+                                  <span>{hasJoined ? 'Đang học · Có nhóm' : 'Đã đăng ký môn'}</span>
+                                </>
+                              ) : (
+                                <>
+                                  <BookmarkPlus className="w-3.5 h-3.5" />
+                                  <span>Đăng ký môn</span>
+                                </>
+                              )}
+                            </button>
+
+                            <span className="text-[11.5px] text-[#0f6cbf] font-medium group-hover:translate-x-0.5 transition-transform inline-flex items-center gap-1 shrink-0">
                               Vào môn <ArrowRight className="w-3.5 h-3.5" />
                             </span>
                           </div>
@@ -984,31 +1369,65 @@ export default function App() {
                   {displayedCourses.map((course) => {
                     const groupCount = allGroups.filter((g) => g.course_id === course.id).length
                     const tipCount = allTips.filter((t) => t.course_id === course.id).length
-                    const resCount = allResources.filter((r) => r.course_id === course.id).length
+                    const resCount = publicResources.filter((r) => r.course_id === course.id).length
                     const hasJoined = myCourseIds.has(course.id)
+                    const isEnrolled = enrolledCourseIds.has(course.id)
+                    const lecturers = Array.isArray(course.lecturers) ? course.lecturers : []
+
                     return (
                       <div
                         key={course.id}
                         onClick={() => handleOpenCourse(course)}
-                        className="p-4 bg-white hover:bg-[#f5f9fe] transition cursor-pointer flex items-center justify-between gap-4"
+                        className="p-4 bg-white hover:bg-[#f5f9fe] transition cursor-pointer flex flex-col sm:flex-row sm:items-center justify-between gap-3"
                       >
                         <div className="min-w-0">
                           <div className="flex flex-wrap items-center gap-2">
                             <span className="text-[14px] font-semibold text-[#0f6cbf] hover:underline uppercase">
                               {course.name} - {course.code}
                             </span>
+                            <span className="px-2 py-0.5 rounded bg-slate-100 text-slate-600 text-[11px] font-medium">
+                              {course.department || 'HCMUS'}
+                            </span>
                             {hasJoined && (
                               <span className="px-2 py-0.5 rounded-full bg-emerald-50 border border-emerald-200 text-emerald-700 text-[11px] font-medium">
-                                Đã tham gia
+                                Đã có nhóm
                               </span>
                             )}
                           </div>
                           <p className="text-xs text-slate-500 mt-1 line-clamp-1">
-                            26-27/HK1 · {course.credits} tín chỉ — {course.description}
+                            {course.credits} TC
+                            {lecturers.length > 0 ? ` · GV: ${lecturers.join(', ')}` : ` · ${course.description}`}
                           </p>
                         </div>
-                        <div className="text-xs text-slate-500 shrink-0 flex items-center gap-3 tabular-nums">
-                          <span className="hidden sm:inline">{groupCount} nhóm · {tipCount} cố vấn · {resCount} tài liệu</span>
+
+                        <div className="flex items-center gap-3 shrink-0">
+                          <span className="hidden md:inline text-xs text-slate-500 tabular-nums">
+                            {groupCount} nhóm · {tipCount} cố vấn · {resCount} tài liệu
+                          </span>
+
+                          <button
+                            type="button"
+                            disabled={enrollingId === course.id}
+                            onClick={(e) => handleToggleEnroll(course, e)}
+                            className={`inline-flex items-center gap-1 px-2.5 py-1.5 rounded-md text-xs font-semibold border transition cursor-pointer ${
+                              isEnrolled
+                                ? 'bg-emerald-50 border-emerald-200 text-emerald-700 hover:bg-emerald-100'
+                                : 'bg-white border-slate-300 text-slate-700 hover:border-[#0f6cbf] hover:text-[#0f6cbf]'
+                            }`}
+                          >
+                            {isEnrolled ? (
+                              <>
+                                <BookmarkCheck className="w-3.5 h-3.5" />
+                                <span>Đang học</span>
+                              </>
+                            ) : (
+                              <>
+                                <BookmarkPlus className="w-3.5 h-3.5" />
+                                <span>Đăng ký</span>
+                              </>
+                            )}
+                          </button>
+
                           <ArrowRight className="w-4 h-4 text-[#0f6cbf]" />
                         </div>
                       </div>
@@ -1049,12 +1468,20 @@ export default function App() {
           </div>
           <ul className="space-y-1.5 leading-relaxed">
             <li>
-              • <kbd className="px-1.5 py-0.5 rounded bg-slate-100 border border-slate-200 font-mono text-[10px]">Ctrl + K</kbd> Mở bảng tìm nhanh môn học &amp; nhóm.
+              •{' '}
+              <kbd className="px-1.5 py-0.5 rounded bg-slate-100 border border-slate-200 font-mono text-[10px]">
+                Ctrl + K
+              </kbd>{' '}
+              Tìm nhanh môn học, giảng viên &amp; phòng nhóm.
             </li>
             <li>
-              • <kbd className="px-1.5 py-0.5 rounded bg-slate-100 border border-slate-200 font-mono text-[10px]">Esc</kbd> Đóng nhanh hộp thoại đang mở.
+              •{' '}
+              <kbd className="px-1.5 py-0.5 rounded bg-slate-100 border border-slate-200 font-mono text-[10px]">
+                Esc
+              </kbd>{' '}
+              Đóng nhanh hộp thoại đang mở.
             </li>
-            <li>• Lịch học của nhóm sau khi chốt sẽ tự động đồng bộ vào Lịch tháng ở <strong>Trang tổng quan</strong>.</li>
+            <li>• Khai báo <strong>Lịch bận cá nhân</strong> ở Trang tổng quan để hệ thống tự động cảnh báo trùng giờ khi chọn nhóm.</li>
           </ul>
         </div>
       )}
@@ -1106,6 +1533,21 @@ export default function App() {
                     className="w-full px-3 py-2 border border-slate-300 rounded-lg text-sm focus:outline-none focus:border-[#0f6cbf]"
                   />
                 </div>
+              </div>
+
+              <div>
+                <label className="block text-xs font-semibold text-slate-700 mb-1">Đơn vị / Khoa</label>
+                <select
+                  value={newCourse.department}
+                  onChange={(e) => setNewCourse({ ...newCourse, department: e.target.value })}
+                  className="w-full px-3 py-2 border border-slate-300 rounded-lg text-sm bg-white focus:outline-none focus:border-[#0f6cbf]"
+                >
+                  {DEPARTMENTS_ORDER.map((dept) => (
+                    <option key={dept} value={dept}>
+                      {dept}
+                    </option>
+                  ))}
+                </select>
               </div>
 
               <div>

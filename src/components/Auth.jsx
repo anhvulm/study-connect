@@ -16,6 +16,9 @@ import {
   CheckCircle2,
   Loader2,
   ShieldCheck,
+  Hash,
+  Sparkles,
+  Layers,
 } from 'lucide-react'
 
 const SUGGESTED_MAJORS = [
@@ -28,19 +31,61 @@ const SUGGESTED_MAJORS = [
   'Mạng máy tính & Viễn thông',
 ]
 
+const DEMO_ACCOUNTS = [
+  {
+    label: 'Mentor K24',
+    name: 'Nguyễn Minh Anh',
+    mssv: '240101',
+    detail: 'Nhóm G001 · Vi tích phân 1B',
+    isMentor: true,
+  },
+  {
+    label: 'SV K26 · CNTT01',
+    name: 'Nguyễn Gia Hân',
+    mssv: '260201',
+    detail: '3 môn · 3 nhóm ôn tập',
+    isMentor: false,
+  },
+  {
+    label: 'SV K26 · CNTT02',
+    name: 'Phạm Khánh Linh',
+    mssv: '260203',
+    detail: '2 nhóm · 1 môn chờ lập nhóm',
+    isMentor: false,
+  },
+]
+
+// Nếu người dùng nhập thuần 6–10 chữ số (MSSV hoặc MSSV+2CCCD) -> tự nối đuôi @student.hcmus.edu.vn
+function normalizeIdentifierToEmail(raw = '') {
+  const trimmed = raw.trim()
+  if (!trimmed) return ''
+  if (!trimmed.includes('@') && /^\d{6,10}$/.test(trimmed)) {
+    return `${trimmed}@student.hcmus.edu.vn`
+  }
+  return trimmed.toLowerCase()
+}
+
+// Kiểm tra định dạng email sinh viên linh hoạt (chấp nhận 6–10 số @student.hcmus.edu.vn hoặc email chuẩn)
+function isValidEmailFormat(email) {
+  return /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)
+}
+
 function mapAuthError(rawMessage = '') {
   const msg = rawMessage.toLowerCase()
   if (msg.includes('invalid login credentials')) {
-    return 'Email hoặc mật khẩu chưa chính xác. Bạn kiểm tra lại nhé.'
+    return 'MSSV/Email hoặc mật khẩu chưa chính xác. Với tài khoản demo, mật khẩu mặc định là Study@123.'
   }
   if (msg.includes('user already registered')) {
-    return 'Email này đã được đăng ký trước đó. Hãy chuyển sang tab Đăng nhập.'
+    return 'Email hoặc MSSV này đã tồn tại trên hệ thống. Hãy chuyển sang tab Đăng nhập.'
+  }
+  if (msg.includes('profiles_mssv_unique_idx') || msg.includes('duplicate key')) {
+    return 'MSSV này đã được đăng ký bởi một tài khoản khác.'
   }
   if (msg.includes('password should be at least')) {
     return 'Mật khẩu cần có tối thiểu 6 ký tự.'
   }
   if (msg.includes('invalid email') || msg.includes('unable to validate email')) {
-    return 'Định dạng email chưa hợp lệ. Ví dụ: mssv@student.hcmus.edu.vn'
+    return 'Định dạng email chưa hợp lệ. Ví dụ: 260201@student.hcmus.edu.vn hoặc 2612002923@student.hcmus.edu.vn'
   }
   if (msg.includes('rate limit')) {
     return 'Bạn thao tác quá nhanh, vui lòng thử lại sau ít phút.'
@@ -55,12 +100,20 @@ export default function Auth() {
   const [error, setError] = useState('')
   const [infoMsg, setInfoMsg] = useState('')
 
-  const [email, setEmail] = useState('')
+  // Đăng nhập chấp nhận cả MSSV (6–10 số) lẫn Email đầy đủ
+  const [identifier, setIdentifier] = useState('')
   const [password, setPassword] = useState('')
+
+  // Thông tin bổ sung khi đăng ký mới
   const [fullName, setFullName] = useState('')
+  const [mssv, setMssv] = useState('')
+  const [className, setClassName] = useState('CNTT01')
   const [cohort, setCohort] = useState('K26')
   const [isSenior, setIsSenior] = useState(false)
   const [major, setMajor] = useState('Khoa học Máy tính')
+
+  const isPureNumericId = !isRegister && /^\d{6,10}$/.test(identifier.trim())
+  const previewLoginEmail = isPureNumericId ? `${identifier.trim()}@student.hcmus.edu.vn` : ''
 
   const switchMode = (registerMode) => {
     setIsRegister(registerMode)
@@ -70,7 +123,27 @@ export default function Auth() {
 
   const handleSelectRole = (senior) => {
     setIsSenior(senior)
-    setCohort(senior ? 'K23' : 'K26')
+    setCohort(senior ? 'K24' : 'K26')
+  }
+
+  const handleFillDemo = (acc) => {
+    setIsRegister(false)
+    setIdentifier(acc.mssv)
+    setPassword('Study@123')
+    setError('')
+    setInfoMsg(`Đã điền tài khoản mẫu: ${acc.name} (${acc.label}). Bấm "Đăng nhập" để vào hệ thống.`)
+  }
+
+  // Khi đăng ký, nếu gõ email sinh viên dạng 6-10 số@student... mà ô MSSV đang trống thì tự gợi ý MSSV
+  const handleEmailChange = (val) => {
+    setIdentifier(val)
+    if (isRegister && !mssv.trim()) {
+      const match = val.trim().match(/^(\d{6,10})@student\.hcmus\.edu\.vn$/i)
+      if (match) {
+        const digits = match[1]
+        setMssv(digits.length === 10 ? digits.slice(0, 8) : digits)
+      }
+    }
   }
 
   const handleSubmit = async (e) => {
@@ -80,25 +153,42 @@ export default function Auth() {
     setLoading(true)
 
     try {
-      const cleanEmail = email.trim()
+      const resolvedEmail = normalizeIdentifierToEmail(identifier)
+
+      if (!isValidEmailFormat(resolvedEmail)) {
+        throw new Error(
+          isRegister
+            ? 'Vui lòng nhập email hợp lệ (VD: 260201@student.hcmus.edu.vn hoặc 2612002923@student.hcmus.edu.vn).'
+            : 'Vui lòng nhập MSSV (6–10 chữ số) hoặc Email hợp lệ.'
+        )
+      }
 
       if (isRegister) {
         if (!fullName.trim()) {
           throw new Error('Vui lòng nhập họ và tên đầy đủ của bạn.')
         }
+
+        const cleanMssv = mssv.trim()
+        if (cleanMssv && !/^\d{6,10}$/.test(cleanMssv)) {
+          throw new Error('MSSV chỉ nên gồm 6 đến 10 chữ số (VD: 260201 hoặc 26120029).')
+        }
+
         if (password.length < 6) {
           throw new Error('Mật khẩu cần ít nhất 6 ký tự.')
         }
 
         const { data, error: signUpError } = await supabase.auth.signUp({
-          email: cleanEmail,
+          email: resolvedEmail,
           password,
           options: {
             data: {
               full_name: fullName.trim(),
+              mssv: cleanMssv,
+              class_name: isSenior ? '' : className.trim().toUpperCase(),
               cohort,
               is_senior: isSenior,
               major: major.trim() || 'Công nghệ Thông tin',
+              status: 'ACTIVE',
             },
           },
         })
@@ -106,12 +196,12 @@ export default function Auth() {
         if (signUpError) throw signUpError
 
         if (data?.user && !data?.session) {
-          setInfoMsg('Tài khoản đã tạo thành công! Vui lòng kiểm tra email xác nhận hoặc đăng nhập.')
+          setInfoMsg('Tài khoản đã tạo thành công! Vui lòng xác nhận email hoặc chuyển sang Đăng nhập.')
           setIsRegister(false)
         }
       } else {
         const { error: signInError } = await supabase.auth.signInWithPassword({
-          email: cleanEmail,
+          email: resolvedEmail,
           password,
         })
         if (signInError) throw signInError
@@ -125,13 +215,11 @@ export default function Auth() {
 
   return (
     <div className="min-h-screen flex flex-col justify-center items-center px-3 sm:px-6 py-8">
-      {/* Khung thẻ chia đôi nổi trên nền xanh pastel của toàn hệ thống */}
-      <div className="w-full max-w-[960px] bg-white border border-[#cfe0f0] rounded-2xl shadow-[0_14px_40px_rgba(0,68,148,0.10)] overflow-hidden grid grid-cols-1 lg:grid-cols-12 animate-fade-in">
-        {/* CỘT TRÁI: THƯƠNG HIỆU & GIÁ TRỊ HỌC THUẬT */}
+      <div className="w-full max-w-[980px] bg-white border border-[#cfe0f0] rounded-2xl shadow-[0_14px_40px_rgba(0,68,148,0.10)] overflow-hidden grid grid-cols-1 lg:grid-cols-12 animate-fade-in">
+        {/* CỘT TRÁI: THƯƠNG HIỆU & 3 GIÁ TRỊ HỌC THUẬT */}
         <div className="lg:col-span-5 relative bg-[#004494] text-white p-6 sm:p-8 lg:p-9 flex flex-col justify-between overflow-hidden">
-          {/* Đồ họa nền đồng bộ với Hero Banner Trang chủ */}
           <svg
-            viewBox="0 0 420 580"
+            viewBox="0 0 420 620"
             preserveAspectRatio="xMidYMid slice"
             className="absolute inset-0 w-full h-full pointer-events-none"
           >
@@ -142,23 +230,22 @@ export default function Auth() {
                 <stop offset="100%" stopColor="#0f6cbf" />
               </linearGradient>
             </defs>
-            <rect width="420" height="580" fill="url(#authBg)" />
+            <rect width="420" height="620" fill="url(#authBg)" />
             <g stroke="#ffffff" strokeOpacity="0.08" strokeWidth="1">
               <line x1="0" y1="96" x2="420" y2="96" />
               <line x1="0" y1="192" x2="420" y2="192" />
               <line x1="0" y1="288" x2="420" y2="288" />
               <line x1="0" y1="384" x2="420" y2="384" />
               <line x1="0" y1="480" x2="420" y2="480" />
-              <line x1="105" y1="0" x2="105" y2="580" />
-              <line x1="210" y1="0" x2="210" y2="580" />
-              <line x1="315" y1="0" x2="315" y2="580" />
+              <line x1="105" y1="0" x2="105" y2="620" />
+              <line x1="210" y1="0" x2="210" y2="620" />
+              <line x1="315" y1="0" x2="315" y2="620" />
             </g>
             <circle cx="360" cy="85" r="115" fill="#38bdf8" opacity="0.14" />
-            <circle cx="40" cy="520" r="130" fill="#ffffff" opacity="0.06" />
+            <circle cx="40" cy="540" r="130" fill="#ffffff" opacity="0.06" />
           </svg>
 
           <div className="relative z-10">
-            {/* Logo đồng bộ Navbar */}
             <div className="inline-flex items-center gap-3 pb-5 border-b border-white/15 w-full">
               <div className="w-10 h-10 rounded-xl bg-white text-[#004494] flex items-center justify-center shadow-xs shrink-0">
                 <BookOpen className="w-5 h-5" />
@@ -173,35 +260,34 @@ export default function Auth() {
 
             <div className="mt-6 lg:mt-8">
               <span className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full bg-white/12 border border-white/20 text-[11px] font-medium text-sky-100">
-                Học kỳ 1 · 2026–2027
+                20 Học phần HCMUS · HK1 2026–2027
               </span>
               <h1 className="text-xl sm:text-2xl font-bold leading-snug tracking-tight mt-3">
-                Học cùng môn, ghép nhóm nhanh &amp; nhận cố vấn từ khóa trên
+                Học cùng môn, ghép nhóm chuẩn lịch &amp; cố vấn từ khóa trên
               </h1>
               <p className="text-xs sm:text-[13.5px] text-sky-100/90 mt-2.5 leading-relaxed">
-                Không gian kết nối sinh viên theo từng học phần — bổ trợ trực tiếp cho việc tự học và ôn thi cuối kỳ.
+                Không gian kết nối sinh viên theo từng học phần — tích hợp đề cương 5 chương, quản lý lịch bận và duyệt tài liệu minh bạch.
               </p>
             </div>
 
-            {/* 3 điểm nổi bật (hiển thị gọn trên desktop, ẩn bớt trên mobile nhỏ để form lên cao) */}
             <ul className="hidden lg:block space-y-3.5 mt-7 text-[13px]">
               <li className="flex items-start gap-3">
                 <div className="w-7 h-7 rounded-lg bg-white/14 border border-white/20 flex items-center justify-center shrink-0 mt-0.5">
-                  <Users className="w-3.5 h-3.5 text-sky-200" />
+                  <Layers className="w-3.5 h-3.5 text-sky-200" />
                 </div>
                 <div>
-                  <div className="font-semibold text-white">Tự đăng ký nhóm ôn tập</div>
-                  <div className="text-xs text-sky-100/80">Lọc nhanh theo mục tiêu điểm số, hình thức học và sĩ số.</div>
+                  <div className="font-semibold text-white">20 môn chuẩn Khoa &amp; Đề cương 5 chương</div>
+                  <div className="text-xs text-sky-100/80">Đầy đủ giảng viên phụ trách và đăng ký theo học phần đang học.</div>
                 </div>
               </li>
 
               <li className="flex items-start gap-3">
                 <div className="w-7 h-7 rounded-lg bg-white/14 border border-white/20 flex items-center justify-center shrink-0 mt-0.5">
-                  <Award className="w-3.5 h-3.5 text-amber-300" />
+                  <Users className="w-3.5 h-3.5 text-amber-300" />
                 </div>
                 <div>
-                  <div className="font-semibold text-white">Góc Cố vấn Khóa trên</div>
-                  <div className="text-xs text-sky-100/80">Đọc kinh nghiệm thực chiến và vai trò môn học ở năm sau.</div>
+                  <div className="font-semibold text-white">Nhóm ôn tập do Mentor đồng hành</div>
+                  <div className="text-xs text-sky-100/80">Sức chứa linh hoạt đến 80 SV, điểm danh và bình chọn tài liệu ≥ 60%.</div>
                 </div>
               </li>
 
@@ -210,8 +296,8 @@ export default function Auth() {
                   <Calendar className="w-3.5 h-3.5 text-emerald-300" />
                 </div>
                 <div>
-                  <div className="font-semibold text-white">Thống nhất lịch &amp; Kho tài liệu</div>
-                  <div className="text-xs text-sky-100/80">Bình chọn giờ rảnh, chốt lịch đồng bộ thẳng lên Lịch tháng.</div>
+                  <div className="font-semibold text-white">Cảnh báo trùng lịch &amp; Poll khung giờ</div>
+                  <div className="text-xs text-sky-100/80">Đối chiếu lịch bận Sáng/Chiều và đồng bộ tự động vào Lịch tháng.</div>
                 </div>
               </li>
             </ul>
@@ -222,7 +308,7 @@ export default function Auth() {
               <ShieldCheck className="w-4 h-4 text-emerald-300" />
               Bảo mật bởi Supabase Auth
             </span>
-            <span className="font-semibold text-white/95">Khoa CNTT</span>
+            <span className="font-semibold text-white/95">HCMUS · CNTT</span>
           </div>
         </div>
 
@@ -262,12 +348,11 @@ export default function Auth() {
             </h2>
             <p className="text-xs sm:text-[13px] text-slate-500 mt-1">
               {isRegister
-                ? 'Chọn vai trò Khóa dưới hoặc Khóa trên để hệ thống gắn huy hiệu phù hợp.'
-                : 'Đăng nhập bằng email đã tạo để vào không gian các môn học của bạn.'}
+                ? 'Hỗ trợ email sinh viên 6–10 số (@student.hcmus.edu.vn) hoặc email cá nhân.'
+                : 'Nhập nhanh MSSV 6 số (VD: 260201) hoặc Email đầy đủ để vào hệ thống.'}
             </p>
           </div>
 
-          {/* Thông báo lỗi / thành công */}
           {error && (
             <div className="mb-4 p-3 rounded-xl bg-red-50 border border-red-200 text-red-700 text-xs sm:text-[13px] flex items-start gap-2.5 animate-fade-in">
               <AlertCircle className="w-4 h-4 shrink-0 mt-0.5" />
@@ -285,27 +370,47 @@ export default function Auth() {
           <form onSubmit={handleSubmit} className="space-y-4">
             {isRegister && (
               <div className="space-y-4 animate-fade-in">
-                {/* Họ và tên */}
-                <div>
-                  <label htmlFor="auth-fullname" className="block text-xs font-semibold text-slate-700 mb-1.5">
-                    Họ và tên
-                  </label>
-                  <div className="relative">
-                    <User className="w-4 h-4 text-slate-400 absolute left-3.5 top-1/2 -translate-y-1/2" />
-                    <input
-                      id="auth-fullname"
-                      type="text"
-                      required
-                      autoComplete="name"
-                      placeholder="VD: Nguyễn Minh Anh"
-                      value={fullName}
-                      onChange={(e) => setFullName(e.target.value)}
-                      className="w-full pl-10 pr-3.5 py-2.5 bg-white border border-slate-300 rounded-lg text-sm text-slate-900 placeholder:text-slate-400 focus:outline-none focus:border-[#0f6cbf] focus:ring-2 focus:ring-[#0f6cbf]/15 transition"
-                    />
+                {/* Họ tên + MSSV */}
+                <div className="grid grid-cols-1 sm:grid-cols-12 gap-3">
+                  <div className="sm:col-span-7">
+                    <label htmlFor="auth-fullname" className="block text-xs font-semibold text-slate-700 mb-1.5">
+                      Họ và tên
+                    </label>
+                    <div className="relative">
+                      <User className="w-4 h-4 text-slate-400 absolute left-3.5 top-1/2 -translate-y-1/2" />
+                      <input
+                        id="auth-fullname"
+                        type="text"
+                        required
+                        autoComplete="name"
+                        placeholder="VD: Nguyễn Minh Anh"
+                        value={fullName}
+                        onChange={(e) => setFullName(e.target.value)}
+                        className="w-full pl-10 pr-3.5 py-2.5 bg-white border border-slate-300 rounded-lg text-sm text-slate-900 placeholder:text-slate-400 focus:outline-none focus:border-[#0f6cbf] focus:ring-2 focus:ring-[#0f6cbf]/15 transition"
+                      />
+                    </div>
+                  </div>
+
+                  <div className="sm:col-span-5">
+                    <label htmlFor="auth-mssv" className="block text-xs font-semibold text-slate-700 mb-1.5">
+                      MSSV <span className="font-normal text-slate-400">(6–8 số)</span>
+                    </label>
+                    <div className="relative">
+                      <Hash className="w-4 h-4 text-slate-400 absolute left-3.5 top-1/2 -translate-y-1/2" />
+                      <input
+                        id="auth-mssv"
+                        type="text"
+                        inputMode="numeric"
+                        placeholder="VD: 26120029"
+                        value={mssv}
+                        onChange={(e) => setMssv(e.target.value.replace(/\s+/g, ''))}
+                        className="w-full pl-9 pr-3 py-2.5 bg-white border border-slate-300 rounded-lg text-sm text-slate-900 placeholder:text-slate-400 focus:outline-none focus:border-[#0f6cbf] focus:ring-2 focus:ring-[#0f6cbf]/15 transition font-mono"
+                      />
+                    </div>
                   </div>
                 </div>
 
-                {/* Chọn vai trò Khóa dưới / Khóa trên */}
+                {/* Chọn vai trò Sinh viên / Mentor */}
                 <div>
                   <label className="block text-xs font-semibold text-slate-700 mb-1.5">
                     Vai trò tham gia Study Connect
@@ -326,8 +431,8 @@ export default function Auth() {
                       <div className="w-8 h-8 rounded-lg bg-[#e3effc] text-[#0f6cbf] flex items-center justify-center mb-2">
                         <GraduationCap className="w-4 h-4" />
                       </div>
-                      <div className="text-[13px] font-bold text-slate-900">Khóa dưới</div>
-                      <div className="text-[11.5px] text-slate-500 mt-0.5">Tìm nhóm &amp; ôn tập môn</div>
+                      <div className="text-[13px] font-bold text-slate-900">Sinh viên</div>
+                      <div className="text-[11.5px] text-slate-500 mt-0.5">Đăng ký môn &amp; vào nhóm ôn</div>
                     </button>
 
                     <button
@@ -345,15 +450,15 @@ export default function Auth() {
                       <div className="w-8 h-8 rounded-lg bg-amber-100 text-amber-700 flex items-center justify-center mb-2">
                         <Award className="w-4 h-4" />
                       </div>
-                      <div className="text-[13px] font-bold text-slate-900">Khóa trên</div>
-                      <div className="text-[11.5px] text-slate-500 mt-0.5">Cố vấn &amp; chia sẻ lộ trình</div>
+                      <div className="text-[13px] font-bold text-slate-900">Mentor / Khóa trên</div>
+                      <div className="text-[11.5px] text-slate-500 mt-0.5">Cố vấn &amp; dẫn dắt nhóm học</div>
                     </button>
                   </div>
                 </div>
 
-                {/* Khóa học + Chuyên ngành */}
-                <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-                  <div>
+                {/* Khóa học + Lớp (nếu là SV) + Chuyên ngành */}
+                <div className="grid grid-cols-1 sm:grid-cols-12 gap-3">
+                  <div className="sm:col-span-4">
                     <label htmlFor="auth-cohort" className="block text-xs font-semibold text-slate-700 mb-1.5">
                       Khóa học
                     </label>
@@ -363,15 +468,32 @@ export default function Auth() {
                       onChange={(e) => setCohort(e.target.value)}
                       className="w-full px-3 py-2.5 border border-slate-300 rounded-lg text-sm bg-white text-slate-800 focus:outline-none focus:border-[#0f6cbf] focus:ring-2 focus:ring-[#0f6cbf]/15 transition"
                     >
-                      <option value="K26">K26 (Năm 1)</option>
+                      <option value="K27">K27 (Năm 1)</option>
+                      <option value="K26">K26 (Năm 1–2)</option>
                       <option value="K25">K25 (Năm 2)</option>
                       <option value="K24">K24 (Năm 3)</option>
                       <option value="K23">K23 (Năm 4)</option>
-                      <option value="K22">K22 (Cựu sinh viên)</option>
+                      <option value="K22">K22 (Cựu SV)</option>
                     </select>
                   </div>
 
-                  <div>
+                  {!isSenior && (
+                    <div className="sm:col-span-3">
+                      <label htmlFor="auth-class" className="block text-xs font-semibold text-slate-700 mb-1.5">
+                        Lớp
+                      </label>
+                      <input
+                        id="auth-class"
+                        type="text"
+                        placeholder="26CTT2"
+                        value={className}
+                        onChange={(e) => setClassName(e.target.value)}
+                        className="w-full px-3 py-2.5 bg-white border border-slate-300 rounded-lg text-sm text-slate-900 placeholder:text-slate-400 focus:outline-none focus:border-[#0f6cbf] focus:ring-2 focus:ring-[#0f6cbf]/15 transition uppercase"
+                      />
+                    </div>
+                  )}
+
+                  <div className={isSenior ? 'sm:col-span-8' : 'sm:col-span-5'}>
                     <label htmlFor="auth-major" className="block text-xs font-semibold text-slate-700 mb-1.5">
                       Chuyên ngành
                     </label>
@@ -394,27 +516,40 @@ export default function Auth() {
               </div>
             )}
 
-            {/* Email sinh viên */}
+            {/* Email sinh viên hoặc MSSV */}
             <div>
-              <label htmlFor="auth-email" className="block text-xs font-semibold text-slate-700 mb-1.5">
-                Email sinh viên
+              <label htmlFor="auth-identifier" className="block text-xs font-semibold text-slate-700 mb-1.5">
+                {isRegister ? 'Email sinh viên' : 'MSSV hoặc Email sinh viên'}
               </label>
               <div className="relative">
                 <Mail className="w-4 h-4 text-slate-400 absolute left-3.5 top-1/2 -translate-y-1/2" />
                 <input
-                  id="auth-email"
-                  type="email"
+                  id="auth-identifier"
+                  type={isRegister ? 'email' : 'text'}
                   required
-                  autoComplete="email"
-                  placeholder="mssv@student.hcmus.edu.vn"
-                  value={email}
-                  onChange={(e) => setEmail(e.target.value)}
+                  autoComplete="username"
+                  placeholder={
+                    isRegister
+                      ? '2612002923@student.hcmus.edu.vn'
+                      : 'VD: 260201 hoặc 2612002923@student.hcmus.edu.vn'
+                  }
+                  value={identifier}
+                  onChange={(e) => handleEmailChange(e.target.value)}
                   className="w-full pl-10 pr-3.5 py-2.5 bg-white border border-slate-300 rounded-lg text-sm text-slate-900 placeholder:text-slate-400 focus:outline-none focus:border-[#0f6cbf] focus:ring-2 focus:ring-[#0f6cbf]/15 transition"
                 />
               </div>
+
+              {previewLoginEmail && (
+                <div className="mt-1.5 text-[11.5px] text-[#0f6cbf] font-medium flex items-center gap-1.5 animate-fade-in">
+                  <ArrowRight className="w-3 h-3 shrink-0" />
+                  <span>
+                    Đăng nhập tự động với: <strong className="font-mono">{previewLoginEmail}</strong>
+                  </span>
+                </div>
+              )}
             </div>
 
-            {/* Mật khẩu có nút ẩn/hiện */}
+            {/* Mật khẩu */}
             <div>
               <div className="flex items-center justify-between mb-1.5">
                 <label htmlFor="auth-password" className="block text-xs font-semibold text-slate-700">
@@ -453,7 +588,7 @@ export default function Auth() {
               </div>
             </div>
 
-            {/* Nút hành động chính */}
+            {/* Nút gửi */}
             <button
               type="submit"
               disabled={loading}
@@ -473,8 +608,49 @@ export default function Auth() {
             </button>
           </form>
 
-          {/* Dòng chuyển đổi nhanh dưới chân form */}
-          <div className="mt-6 pt-5 border-t border-slate-100 text-center text-xs text-slate-500">
+          {/* Khung điền nhanh tài khoản Demo 1 chạm (chỉ hiện ở tab Đăng nhập) */}
+          {!isRegister && (
+            <div className="mt-5 p-3.5 rounded-xl bg-[#f5f9fe] border border-[#d6e5f5]">
+              <div className="flex items-center justify-between gap-2 mb-2.5">
+                <span className="inline-flex items-center gap-1.5 text-[11.5px] font-bold text-[#004494]">
+                  <Sparkles className="w-3.5 h-3.5 text-[#0f6cbf]" />
+                  Điền nhanh tài khoản Demo
+                </span>
+                <span className="text-[11px] text-slate-500 font-mono">MK: Study@123</span>
+              </div>
+
+              <div className="grid grid-cols-1 sm:grid-cols-3 gap-2">
+                {DEMO_ACCOUNTS.map((acc) => (
+                  <button
+                    key={acc.mssv}
+                    type="button"
+                    onClick={() => handleFillDemo(acc)}
+                    className="text-left p-2.5 rounded-lg bg-white border border-slate-200 hover:border-[#0f6cbf] hover:shadow-xs transition cursor-pointer group"
+                  >
+                    <div className="flex items-center justify-between gap-1">
+                      <span
+                        className={`text-[10px] font-bold px-1.5 py-0.5 rounded ${
+                          acc.isMentor
+                            ? 'bg-amber-100 text-amber-800'
+                            : 'bg-blue-50 text-[#0f6cbf]'
+                        }`}
+                      >
+                        {acc.label}
+                      </span>
+                      <span className="text-[10.5px] font-mono text-slate-400 group-hover:text-[#0f6cbf]">
+                        {acc.mssv}
+                      </span>
+                    </div>
+                    <div className="text-xs font-semibold text-slate-800 mt-1.5 truncate">{acc.name}</div>
+                    <div className="text-[10.5px] text-slate-500 truncate mt-0.5">{acc.detail}</div>
+                  </button>
+                ))}
+              </div>
+            </div>
+          )}
+
+          {/* Dòng chuyển đổi nhanh */}
+          <div className="mt-5 pt-4 border-t border-slate-100 text-center text-xs text-slate-500">
             {isRegister ? (
               <>
                 Đã có tài khoản Study Connect?{' '}
@@ -502,9 +678,8 @@ export default function Auth() {
         </div>
       </div>
 
-      {/* Ghi chú học thuật mảnh dưới chân trang */}
       <p className="mt-5 text-[11.5px] text-slate-600/90 text-center">
-        Study Connect · Nền tảng hỗ trợ học nhóm &amp; cố vấn môn học dành cho sinh viên CNTT
+        Study Connect · Nền tảng hỗ trợ học nhóm &amp; cố vấn môn học dành cho sinh viên HCMUS
       </p>
     </div>
   )

@@ -14,6 +14,8 @@ import {
   CheckCheck,
   CornerDownLeft,
   Clock,
+  CheckCircle2,
+  Hash,
 } from 'lucide-react'
 
 function getInitials(name) {
@@ -47,6 +49,7 @@ export default function Navbar({
   myGroups,
   coursesById,
   notifications,
+  enrolledCourseIds = new Set(),
 }) {
   const [openPanel, setOpenPanel] = useState(null) // 'notif' | 'groups' | 'user' | null
   const [commandOpen, setCommandOpen] = useState(false)
@@ -144,29 +147,20 @@ export default function Navbar({
     }
   }, [commandOpen])
 
-  // Danh sách kết quả tìm nhanh gồm cả Môn học và Nhóm đã tham gia
+  // Tìm nhanh 20 môn theo tên, mã môn, khoa, giảng viên + nhóm đang tham gia
   const commandItems = useMemo(() => {
     const q = quickSearch.trim().toLowerCase()
-
-    const matchedCourses = courses
-      .filter((c) => !q || c.name.toLowerCase().includes(q) || c.code.toLowerCase().includes(q))
-      .slice(0, 6)
-      .map((c) => ({
-        key: `course-${c.id}`,
-        kind: 'course',
-        title: c.name,
-        subtitle: `${c.code} · ${c.credits} tín chỉ`,
-        course: c,
-      }))
 
     const matchedGroups = myGroups
       .filter((g) => {
         if (!q) return true
         const cName = coursesById[g.course_id]?.name?.toLowerCase() || ''
+        const gCode = g.group_code?.toLowerCase() || ''
         return (
           g.name.toLowerCase().includes(q) ||
           g.schedule_text.toLowerCase().includes(q) ||
-          cName.includes(q)
+          cName.includes(q) ||
+          gCode.includes(q)
         )
       })
       .slice(0, 4)
@@ -174,13 +168,42 @@ export default function Navbar({
         key: `group-${g.id}`,
         kind: 'group',
         title: g.name,
-        subtitle: `${coursesById[g.course_id]?.code || ''} · ${g.schedule_text}`,
+        subtitle: `${g.group_code ? `${g.group_code} · ` : ''}${coursesById[g.course_id]?.code || ''} · ${g.schedule_text}`,
         course: coursesById[g.course_id],
         group: g,
       }))
 
+    const matchedCourses = courses
+      .filter((c) => {
+        if (!q) return true
+        const dept = (c.department || '').toLowerCase()
+        const lecturers = Array.isArray(c.lecturers) ? c.lecturers.join(' ').toLowerCase() : ''
+        return (
+          c.name.toLowerCase().includes(q) ||
+          c.code.toLowerCase().includes(q) ||
+          dept.includes(q) ||
+          lecturers.includes(q)
+        )
+      })
+      .sort((a, b) => {
+        // Ưu tiên đẩy môn đang đăng ký học lên đầu danh sách gợi ý
+        const aEnrolled = enrolledCourseIds.has(a.id) ? 0 : 1
+        const bEnrolled = enrolledCourseIds.has(b.id) ? 0 : 1
+        if (aEnrolled !== bEnrolled) return aEnrolled - bEnrolled
+        return a.name.localeCompare(b.name, 'vi')
+      })
+      .slice(0, 8)
+      .map((c) => ({
+        key: `course-${c.id}`,
+        kind: 'course',
+        title: c.name,
+        subtitle: `${c.code} · ${c.department || 'HCMUS'} · ${c.credits} TC`,
+        enrolled: enrolledCourseIds.has(c.id),
+        course: c,
+      }))
+
     return [...matchedGroups, ...matchedCourses]
-  }, [quickSearch, courses, myGroups, coursesById])
+  }, [quickSearch, courses, myGroups, coursesById, enrolledCourseIds])
 
   useEffect(() => {
     setActiveIndex(0)
@@ -271,11 +294,11 @@ export default function Navbar({
                 setOpenPanel(null)
                 setCommandOpen(true)
               }}
-              title="Tìm nhanh môn học và nhóm (Ctrl + K)"
+              title="Tìm nhanh môn học, giảng viên và nhóm (Ctrl + K)"
               className="hidden lg:inline-flex items-center gap-2.5 px-3 py-1.5 rounded-lg bg-white/12 hover:bg-white/20 border border-white/20 text-xs text-blue-100 transition cursor-pointer"
             >
               <Search className="w-3.5 h-3.5 text-sky-200" />
-              <span>Tìm nhanh...</span>
+              <span>Tìm môn, GV, nhóm...</span>
               <kbd className="px-1.5 py-0.5 rounded bg-black/20 border border-white/20 text-[10px] font-mono text-white/90">
                 Ctrl K
               </kbd>
@@ -292,7 +315,7 @@ export default function Navbar({
               <Search className="w-[18px] h-[18px]" />
             </button>
 
-            {/* 2. Chuông thông báo có trạng thái chưa đọc + Đánh dấu đã đọc */}
+            {/* 2. Chuông thông báo */}
             <div className="relative">
               <button
                 onClick={() => togglePanel('notif')}
@@ -456,6 +479,7 @@ export default function Navbar({
                           <div className="min-w-0">
                             <div className="text-[13px] font-semibold text-slate-900 truncate">{g.name}</div>
                             <div className="text-[11px] text-slate-500 truncate mt-0.5">
+                              {g.group_code ? `${g.group_code} · ` : ''}
                               {coursesById[g.course_id]?.code} · {g.schedule_text}
                             </div>
                           </div>
@@ -467,35 +491,61 @@ export default function Navbar({
               )}
             </div>
 
-            {/* 4. Avatar tròn + Menu tài khoản */}
+            {/* 4. Avatar tròn + Menu tài khoản (kèm MSSV, Lớp, Môn hỗ trợ) */}
             <div className="relative pl-1">
               <button
                 onClick={() => togglePanel('user')}
-                className="flex items-center gap-1 py-1 pl-1 pr-1.5 rounded-full hover:bg-white/15 transition cursor-pointer"
+                className="flex items-center gap-1.5 py-1 pl-1 pr-2 rounded-full hover:bg-white/15 transition cursor-pointer"
               >
                 <div className="w-8 h-8 rounded-full bg-white text-[#004494] font-bold text-[12px] flex items-center justify-center shadow-xs">
                   {getInitials(profile?.full_name)}
                 </div>
+                {profile?.mssv && (
+                  <span className="hidden md:inline text-xs font-mono font-medium text-sky-100">
+                    {profile.mssv}
+                  </span>
+                )}
                 <ChevronDown className="w-3.5 h-3.5 text-white/80" />
               </button>
 
               {openPanel === 'user' && (
-                <div className="absolute right-0 mt-2.5 w-64 bg-white text-slate-800 border border-slate-200 rounded-xl shadow-2xl overflow-hidden z-50 animate-fade-in">
+                <div className="absolute right-0 mt-2.5 w-72 bg-white text-slate-800 border border-slate-200 rounded-xl shadow-2xl overflow-hidden z-50 animate-fade-in">
                   <div className="p-4 border-b border-slate-200 bg-slate-50/80">
                     <div className="font-semibold text-sm text-slate-900">{profile?.full_name || 'Sinh viên'}</div>
                     <div className="text-xs text-slate-500 mt-0.5 truncate">{session.user.email}</div>
-                    <div className="mt-2.5">
+
+                    <div className="mt-2.5 flex flex-wrap items-center gap-1.5">
                       {profile?.is_senior ? (
                         <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded bg-amber-50 border border-amber-300 text-amber-800 text-[11px] font-semibold">
-                          <Award className="w-3 h-3" /> Khóa trên · {profile.cohort}
+                          <Award className="w-3 h-3" /> Mentor · {profile.cohort}
                         </span>
                       ) : (
                         <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded bg-blue-50 border border-blue-200 text-[#0f6cbf] text-[11px] font-semibold">
                           <GraduationCap className="w-3 h-3" /> Sinh viên · {profile?.cohort || 'K26'}
                         </span>
                       )}
+
+                      {profile?.mssv && (
+                        <span className="inline-flex items-center gap-0.5 px-2 py-0.5 rounded bg-slate-100 border border-slate-200 text-slate-700 text-[11px] font-mono">
+                          <Hash className="w-2.5 h-2.5 text-slate-400" />
+                          {profile.mssv}
+                        </span>
+                      )}
+
+                      {profile?.class_name && (
+                        <span className="px-2 py-0.5 rounded bg-emerald-50 border border-emerald-200 text-emerald-700 text-[11px] font-semibold">
+                          {profile.class_name}
+                        </span>
+                      )}
                     </div>
+
+                    {profile?.support_course_code && (
+                      <div className="mt-2 text-[11px] text-amber-800 bg-amber-50/70 border border-amber-200/80 rounded-lg px-2.5 py-1.5">
+                        Môn phụ trách chính: <strong className="font-mono">{profile.support_course_code}</strong>
+                      </div>
+                    )}
                   </div>
+
                   <div className="p-1.5">
                     <button
                       onClick={() => {
@@ -534,7 +584,7 @@ export default function Navbar({
                 value={quickSearch}
                 onChange={(e) => setQuickSearch(e.target.value)}
                 onKeyDown={handlePaletteKeyDown}
-                placeholder="Tìm nhanh môn học, mã môn hoặc phòng nhóm của bạn..."
+                placeholder="Tìm tên môn, mã môn, khoa, tên giảng viên hoặc nhóm..."
                 className="flex-1 text-sm text-slate-900 bg-transparent focus:outline-none placeholder:text-slate-400"
               />
               {quickSearch && (
@@ -553,7 +603,7 @@ export default function Navbar({
               </button>
             </div>
 
-            {/* Danh sách kết quả điều hướng bằng bàn phím */}
+            {/* Danh sách kết quả */}
             <div className="max-h-80 overflow-y-auto p-2">
               {commandItems.length === 0 ? (
                 <div className="py-10 text-center text-sm text-slate-500">
@@ -587,7 +637,14 @@ export default function Navbar({
                             )}
                           </div>
                           <div className="min-w-0">
-                            <div className="text-[13.5px] font-semibold truncate">{item.title}</div>
+                            <div className="flex items-center gap-1.5">
+                              <span className="text-[13.5px] font-semibold truncate">{item.title}</span>
+                              {item.enrolled && (
+                                <span className="inline-flex items-center gap-0.5 px-1.5 py-0.2 rounded bg-emerald-50 border border-emerald-200 text-emerald-700 text-[10px] font-semibold shrink-0">
+                                  <CheckCircle2 className="w-2.5 h-2.5" /> Đang học
+                                </span>
+                              )}
+                            </div>
                             <div className="text-[11.5px] text-slate-500 truncate flex items-center gap-1.5">
                               <span>{item.kind === 'group' ? 'Nhóm của tôi' : 'Môn học'}</span>
                               <span>·</span>
@@ -611,7 +668,7 @@ export default function Navbar({
               )}
             </div>
 
-            {/* Thanh gợi ý phím tắt dưới đáy */}
+            {/* Thanh gợi ý phím tắt */}
             <div className="px-4 py-2.5 border-t border-slate-100 bg-slate-50/80 flex items-center justify-between text-[11px] text-slate-500">
               <div className="flex items-center gap-3">
                 <span>
