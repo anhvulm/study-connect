@@ -21,7 +21,6 @@ import {
   ArrowRight,
   CheckCircle2,
   Compass,
-  Sparkles,
   Search,
   SlidersHorizontal,
   Info,
@@ -1558,27 +1557,7 @@ export default function CourseDetail({
               )}
             </section>
 
-            {/* PHÂN KHU 5: ĐỊNH HƯỚNG MỞ RỘNG AI */}
-            <section className="pt-5">
-              <div className="p-4 rounded-xl border border-indigo-200/80 bg-indigo-50/40 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
-                <div className="flex items-start gap-3">
-                  <div className="w-9 h-9 rounded-lg bg-indigo-100 text-indigo-700 flex items-center justify-center shrink-0">
-                    <Sparkles className="w-4 h-4" />
-                  </div>
-                  <div>
-                    <div className="flex items-center gap-2">
-                      <span className="text-sm font-semibold text-indigo-950">AI Study Advisor</span>
-                      <span className="px-2 py-0.5 rounded bg-white border border-indigo-200 text-[10px] font-bold uppercase text-indigo-700">
-                        Giai đoạn 2
-                      </span>
-                    </div>
-                    <p className="text-xs text-slate-600 mt-0.5">
-                      Tự động gợi ý nhóm ôn tập phù hợp lịch rảnh, đề xuất lộ trình ôn 5 chương và cảnh báo kiến thức trọng tâm trước kỳ thi.
-                    </p>
-                  </div>
-                </div>
-              </div>
-            </section>
+
           </div>
         </div>
       ) : activeTab === 'tips' ? (
