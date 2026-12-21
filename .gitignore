@@ -26,3 +26,4 @@ dist-ssr
 
 # File dong goi ngu canh tam cho AI (khong day len GitHub)
 repomix-output.*
+pack-*.md
