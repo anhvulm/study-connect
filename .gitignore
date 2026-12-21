@@ -23,3 +23,6 @@ dist-ssr
 *.sln
 *.sw?
 .env
+
+# File dong goi ngu canh tam cho AI (khong day len GitHub)
+repomix-output.*

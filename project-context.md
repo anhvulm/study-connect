@@ -1,0 +1,59 @@
+# PROJECT CONTEXT — Study Connect (FIT · HCMUS)
+
+Tài liệu ngữ cảnh kỹ thuật và nghiệp vụ dùng để bàn giao cho thành viên nhóm hoặc AI khi bắt đầu phiên làm việc mới.
+
+## 1. Tổng quan & Tech Stack
+- **Mục tiêu:** Nền tảng kết nối học nhóm, quản lý lịch bận, điểm danh và chia sẻ tài liệu/kinh nghiệm từ khóa trên dành riêng cho sinh viên Khoa CNTT — Trường ĐH Khoa học Tự nhiên (HCMUS).
+- **Frontend:** React + Vite + Tailwind CSS + `lucide-react`.
+- **Backend / Database / Auth:** Supabase (PostgreSQL, Auth, RLS, Triggers).
+- **Deploy & Repo:** GitHub (`anhvulm/study-connect`) tự động deploy lên Vercel.
+- **Học kỳ hiển thị:** HK1 2026–2027.
+
+## 2. Cấu trúc thư mục chính (`src/`)
+- `src/App.jsx`: Điều phối đăng nhập, nạp toàn bộ dữ liệu Supabase (`profiles`, `courses`, `study_groups`, `group_members`, `course_enrollments`, `user_busy_schedules`, `senior_tips`, `resources`), quản lý điều hướng 3 mục (`Trang chủ`, `Trang tổng quan`, `Khóa học của tôi`), lọc theo 6 đơn vị/khoa và đăng ký/hủy học phần.
+- `src/supabaseClient.js`: Khởi tạo Supabase client từ biến môi trường `.env`.
+- `src/utils/scheduleConflict.js`: Bộ máy phân tích chuỗi/giờ học và kiểm tra xung đột lịch (đối chiếu nhóm/poll với `user_busy_schedules` và `allMyGroups`).
+- `src/components/Auth.jsx`: Đăng nhập / Đăng ký chuẩn sinh viên Khoa CNTT — HCMUS kèm bảng điền nhanh 3 tài khoản Demo.
+- `src/components/Navbar.jsx`: Thanh điều hướng chuẩn Moodle HCMUS, menu hồ sơ (MSSV, lớp, vai trò Mentor), chuông thông báo (lưu đã đọc ở `localStorage`), tìm kiếm nhanh `Ctrl + K` (tìm theo tên môn, mã môn, khoa, giảng viên, nhóm).
+- `src/components/CoursePattern.jsx`: Ảnh bìa SVG tự sinh cho từng thẻ môn học.
+- `src/components/CourseDetail.jsx`: Trang chi tiết môn (5 tab: `Khóa học`, `Góc Khóa trên`, `Nhóm ôn tập`, `Kho tài liệu`, `Thành viên`), hiển thị 3 giảng viên phụ trách (cho phép SV chọn GV lớp mình học), đề cương 5 chương, ràng buộc đăng ký môn trước khi vào/tạo nhóm và cảnh báo trùng lịch.
+- `src/components/BusySchedulePanel.jsx`: Lưới lịch bận cá nhân 3 buổi (Sáng/Chiều/Tối) x 7 ngày (T2–CN) trên `Trang tổng quan`, có sửa giờ/phòng học chi tiết và tô đỏ ô bị trùng giờ với nhóm đang học.
+- `src/components/GroupRoom.jsx`: Phòng học nhóm (4 tab: `Lịch học / Poll`, `Điểm danh`, `Thảo luận`, `Tài liệu`), cảnh báo trùng lịch ngay trên banner và từng khung giờ Poll, cột thành viên tách Mentor khỏi sức chứa.
+- `src/components/GroupAttendanceTab.jsx`: Tạo buổi điểm danh, chấm `PRESENT / ABSENT / EXCUSED`, chấm nhanh cả lớp, cảnh báo đỏ và nút mời rời nhóm cho thành viên vắng quá 2 buổi.
+- `src/components/GroupResourcesTab.jsx`: Kho tài liệu nội bộ nhóm và cơ chế bình chọn duyệt Public đạt ngưỡng >= 60%.
+
+## 3. Quy tắc nghiệp vụ cốt lõi (Domain Rules)
+1. **Định danh & Chống tài khoản ảo (Clone):**
+   - MSSV cố định đúng **8 chữ số**, ràng buộc `UNIQUE` trong bảng `profiles`.
+   - Đăng ký mới bắt buộc dùng Email Outlook trường chuẩn 10 số: `^[0-9]{8}[0-9]{2}@student.hcmus.edu.vn$` (`8 số MSSV + 2 số cuối CCCD`). Cấm email cá nhân (Gmail, Yahoo...).
+   - Hệ thống tự cắt 8 số đầu từ email để điền khóa cứng vào `mssv`.
+2. **Khóa học, Ngành & Chuyên ngành (Khoa CNTT):**
+   - Khóa học chỉ hiển thị mã khóa gọn: `K26`, `K25`, `K24`, `K23`, `K22` (không gắn nhãn Năm 1/Năm 2).
+   - 4 ngành chính thức:
+     1. `Nhóm ngành Máy tính và Công nghệ thông tin`
+     2. `Công nghệ thông tin`
+     3. `Khoa học máy tính`
+     4. `Trí tuệ nhân tạo`
+   - Ô chọn **Chuyên ngành** (không bắt buộc) chỉ mở cho các khóa đã phân chuyên ngành (`K24`, `K23`, `K22`).
+3. **Học phần & Đăng ký nhóm:**
+   - Bộ dữ liệu gồm 20 học phần chuẩn HCMUS thuộc 6 đơn vị (`CNTT`, `Toán - Tin học`, `Vật lý - VLKT`, `Hóa học`, `Sinh học`, `Thỉnh giảng PLĐC`), mỗi môn có 3 giảng viên và đề cương 5 chương.
+   - Bắt buộc đăng ký học phần (`course_enrollments`) trước khi tạo hoặc tham gia nhóm ôn tập của môn đó.
+   - Chặn hủy đăng ký học phần nếu người dùng vẫn đang là thành viên nhóm của môn đó.
+4. **Sức chứa nhóm & Vai trò Mentor:**
+   - Sức chứa tối đa **80 sinh viên/nhóm** (`max_members <= 80`).
+   - Tài khoản có `role = 'mentor'` (hoặc `is_senior = true`) **không tính vào sức chứa sinh viên**.
+5. **Điểm danh & Kỷ luật nhóm:**
+   - Thành viên vắng không phép **quá 2 buổi** (`ABSENT > 2`) tự động bị gắn cảnh báo đỏ và Mentor/Trưởng nhóm có quyền mời rời nhóm.
+6. **Duyệt Public tài liệu nhóm (>= 60%):**
+   - Tài liệu tải trong phòng nhóm mặc định là nội bộ (`is_public = false`).
+   - Thành viên bỏ phiếu trong `resource_public_votes`. Khi tỷ lệ đồng ý đạt **>= 60%** tổng thành viên hợp lệ (`status = 'ACCEPTED'`), Database Trigger tự động bật `is_public = true` để đẩy ra kho tài liệu chung của môn học.
+
+## 4. Nhật ký quyết định đã chốt (Decisions Log)
+- **Tài khoản Demo (Cách B):** Tạm giữ 20 tài khoản demo 6 số (`240101`–`270215`, mật khẩu `Study@123`) được phép đăng nhập song song với chuẩn 10 số mới; sẽ tham vấn thêm 2 đồng đội trước khi quyết định có chuyển đổi toàn bộ sang 8 số/10 số hay không.
+- **Loại bỏ placeholder:** Đã xóa hoàn toàn khối `AI Study Advisor (Giai đoạn 2)` khỏi `CourseDetail.jsx` để mọi thành phần trên web đều là tính năng hoạt động thật.
+- **Tên ngành CNTT:** Chủ động bỏ cụm "(Chương trình tăng cường tiếng Anh)" cho gọn và chuẩn hóa.
+
+## 5. Quy ước làm việc khi tiếp quản
+- Nếu yêu cầu mới thiếu dữ kiện quan trọng hoặc có điểm chưa rõ, cần hỏi trực tiếp để chốt trước khi sửa code/SQL.
+- Chia nhỏ thay đổi theo từng cụm file gọn, giữ khớp `props` giữa `App.jsx` -> `Navbar` / `CourseDetail` / `GroupRoom`.
+- Luôn chạy `npm run build` tại thư mục dự án trước khi `git commit` và `git push`.
