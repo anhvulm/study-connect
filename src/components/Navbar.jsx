@@ -16,6 +16,7 @@ import {
   Clock,
   CheckCircle2,
   Hash,
+  UserCog,
 } from 'lucide-react'
 
 function getInitials(name) {
@@ -211,8 +212,7 @@ export default function Navbar({
 
   const executeCommandItem = (item) => {
     if (!item) return
-    if (item.kind === 'group' && item.course && item.group) {
-      onSelectCourse(item.course)
+    if (item.kind === 'group' && item.group) {
       onSelectGroup(item.group)
     } else if (item.kind === 'course' && item.course) {
       onSelectCourse(item.course)
@@ -464,11 +464,7 @@ export default function Navbar({
                         <button
                           key={g.id}
                           onClick={() => {
-                            const c = coursesById[g.course_id]
-                            if (c) {
-                              onSelectCourse(c)
-                              onSelectGroup(g)
-                            }
+                            onSelectGroup(g)
                             setOpenPanel(null)
                           }}
                           className="w-full text-left px-4 py-3 hover:bg-[#eef5fc] transition flex items-start gap-2.5 cursor-pointer"
@@ -546,7 +542,17 @@ export default function Navbar({
                     )}
                   </div>
 
-                  <div className="p-1.5">
+                  <div className="p-1.5 space-y-0.5">
+                    <button
+                      onClick={() => {
+                        setOpenPanel(null)
+                        onNavigate('profile')
+                      }}
+                      className="w-full flex items-center gap-2 px-3 py-2 rounded-lg text-[13px] font-medium text-slate-700 hover:bg-[#eef5fc] hover:text-[#0f6cbf] transition cursor-pointer"
+                    >
+                      <UserCog className="w-4 h-4" />
+                      <span>Hồ sơ cá nhân &amp; Mật khẩu</span>
+                    </button>
                     <button
                       onClick={() => {
                         setOpenPanel(null)

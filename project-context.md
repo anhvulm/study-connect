@@ -10,10 +10,12 @@ Tài liệu ngữ cảnh kỹ thuật và nghiệp vụ dùng để bàn giao ch
 - **Học kỳ hiển thị:** HK1 2026–2027.
 
 ## 2. Cấu trúc thư mục chính (`src/`)
-- `src/App.jsx`: Điều phối đăng nhập, nạp toàn bộ dữ liệu Supabase (`profiles`, `courses`, `study_groups`, `group_members`, `course_enrollments`, `user_busy_schedules`, `senior_tips`, `resources`), quản lý điều hướng 3 mục (`Trang chủ`, `Trang tổng quan`, `Khóa học của tôi`), lọc theo 6 đơn vị/khoa và đăng ký/hủy học phần.
+- `src/App.jsx`: Điều phối đăng nhập, định tuyến URL bằng `react-router-dom` (`/`, `/dashboard`, `/courses`, `/courses/:courseCode`, `/courses/:courseCode/groups/:groupId`, `/profile`, `/reset-password`), nạp dữ liệu Supabase (`profiles`, `courses`, `study_groups`, `group_members`, `course_enrollments`, `user_busy_schedules`, `senior_tips`, `resources`), lọc theo 6 đơn vị/khoa và đăng ký/hủy học phần.
 - `src/supabaseClient.js`: Khởi tạo Supabase client từ biến môi trường `.env`.
+- `src/constants/academic.js`: Hằng số dùng chung (khóa `K26`–`K22`, 4 ngành FIT, 8 chuyên ngành) và helper tách/ghép `major` + chuyên ngành.
 - `src/utils/scheduleConflict.js`: Bộ máy phân tích chuỗi/giờ học và kiểm tra xung đột lịch (đối chiếu nhóm/poll với `user_busy_schedules` và `allMyGroups`).
-- `src/components/Auth.jsx`: Đăng nhập / Đăng ký chuẩn sinh viên Khoa CNTT — HCMUS kèm bảng điền nhanh 3 tài khoản Demo.
+- `src/components/Auth.jsx`: Đăng nhập / Đăng ký chuẩn sinh viên Khoa CNTT — HCMUS, bảng điền nhanh 3 tài khoản Demo, **Quên mật khẩu** (`resetPasswordForEmail`) và màn hình **Đặt lại mật khẩu mới** (`PASSWORD_RECOVERY`).
+- `src/components/ProfilePage.jsx`: Trang hồ sơ cá nhân (`/profile`) cho phép sửa họ tên, khóa, lớp, ngành/chuyên ngành, môn phụ trách (Mentor) và đổi mật khẩu (các trường `mssv`, `is_senior`, `status` khóa cứng).
 - `src/components/Navbar.jsx`: Thanh điều hướng chuẩn Moodle HCMUS, menu hồ sơ (MSSV, lớp, vai trò Mentor), chuông thông báo (lưu đã đọc ở `localStorage`), tìm kiếm nhanh `Ctrl + K` (tìm theo tên môn, mã môn, khoa, giảng viên, nhóm).
 - `src/components/CoursePattern.jsx`: Ảnh bìa SVG tự sinh cho từng thẻ môn học.
 - `src/components/CourseDetail.jsx`: Trang chi tiết môn (5 tab: `Khóa học`, `Góc Khóa trên`, `Nhóm ôn tập`, `Kho tài liệu`, `Thành viên`), hiển thị 3 giảng viên phụ trách (cho phép SV chọn GV lớp mình học), đề cương 5 chương, ràng buộc đăng ký môn trước khi vào/tạo nhóm và cảnh báo trùng lịch.
@@ -58,6 +60,9 @@ Tài liệu ngữ cảnh kỹ thuật và nghiệp vụ dùng để bàn giao ch
   - Đã tắt nút SV tự thêm môn học ở FE và xóa policy `INSERT` trên `courses`.
   - Đã mở quyền quản trị nhóm (lịch, điểm danh, mời rời nhóm) cho cả `creator_id` lẫn thành viên `role = 'mentor'`; quyền Giải tán nhóm chỉ thuộc `creator_id`.
   - Đã bật Supabase Realtime cho `group_messages` và thay polling 5s bằng WebSocket Realtime.
+- **Cụm P1.1 (URL Routing & Hồ sơ / Quên mật khẩu):**
+  - Đã tích hợp `react-router-dom` + `vercel.json` (SPA fallback) để F5 giữ nguyên trang, dùng Back/Forward trình duyệt và share link môn/nhóm trực tiếp; tự động chặn URL vào phòng nhóm chưa tham gia.
+  - Đã thêm trang `ProfilePage` (`/profile`) sửa thông tin học vụ & đổi mật khẩu, và luồng `Quên mật khẩu` / `Đặt lại mật khẩu` (`/reset-password`) ở `Auth.jsx`.
 
 ## 5. Quy ước làm việc khi tiếp quản
 - Nếu yêu cầu mới thiếu dữ kiện quan trọng hoặc có điểm chưa rõ, cần hỏi trực tiếp để chốt trước khi sửa code/SQL.

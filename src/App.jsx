@@ -1,4 +1,5 @@
 import { useEffect, useMemo, useState } from 'react'
+import { matchPath, useLocation, useNavigate } from 'react-router-dom'
 import { supabase } from './supabaseClient'
 import Auth from './components/Auth'
 import Navbar from './components/Navbar'
@@ -6,6 +7,7 @@ import CoursePattern from './components/CoursePattern'
 import CourseDetail from './components/CourseDetail'
 import GroupRoom from './components/GroupRoom'
 import BusySchedulePanel from './components/BusySchedulePanel'
+import ProfilePage from './components/ProfilePage'
 import { checkScheduleConflicts, parseScheduleSlots } from './utils/scheduleConflict'
 import {
   Search,
@@ -92,14 +94,14 @@ function ContentSkeleton() {
 }
 
 export default function App() {
+  const location = useLocation()
+  const navigate = useNavigate()
+
   const [session, setSession] = useState(null)
   const [profile, setProfile] = useState(null)
   const [loadingAuth, setLoadingAuth] = useState(true)
   const [loadingData, setLoadingData] = useState(true)
-
-  const [activeNav, setActiveNav] = useState('courses') // 'home' | 'dashboard' | 'courses'
-  const [selectedCourse, setSelectedCourse] = useState(null)
-  const [selectedGroup, setSelectedGroup] = useState(null)
+  const [recoveryMode, setRecoveryMode] = useState(false)
 
   const [courses, setCourses] = useState([])
   const [allGroups, setAllGroups] = useState([])
@@ -152,12 +154,16 @@ export default function App() {
 
     const {
       data: { subscription },
-    } = supabase.auth.onAuthStateChange((_event, session) => {
+    } = supabase.auth.onAuthStateChange((event, session) => {
       setSession(session)
+      if (event === 'PASSWORD_RECOVERY') {
+        setRecoveryMode(true)
+        navigate('/reset-password', { replace: true })
+      }
     })
 
     return () => subscription.unsubscribe()
-  }, [])
+  }, [navigate])
 
   // Đóng modal / ngăn kéo nhanh bằng phím Esc
   useEffect(() => {
@@ -246,28 +252,6 @@ export default function App() {
     })
   }
 
-  const handleOpenCourse = (course) => {
-    if (!course) return
-    recordRecentCourse(course.id)
-    setSelectedCourse(course)
-    setSelectedGroup(null)
-    window.scrollTo({ top: 0, behavior: 'smooth' })
-  }
-
-  const handleNavigate = (tab) => {
-    setActiveNav(tab)
-    setSelectedCourse(null)
-    setSelectedGroup(null)
-    if (session?.user) fetchAllData(session.user.id, true)
-    window.scrollTo({ top: 0, behavior: 'smooth' })
-  }
-
-  const handleLogout = async () => {
-    await supabase.auth.signOut()
-    setSelectedCourse(null)
-    setSelectedGroup(null)
-  }
-
   const coursesById = useMemo(() => {
     const map = {}
     courses.forEach((c) => {
@@ -284,7 +268,101 @@ export default function App() {
     return map
   }, [courses])
 
+  // Điều hướng đồng bộ theo URL (F5 / Share link / Back-Forward trình duyệt)
+  const groupMatch = matchPath('/courses/:courseCode/groups/:groupId', location.pathname)
+  const courseMatch = matchPath('/courses/:courseCode', location.pathname)
+  const isProfilePage = location.pathname === '/profile'
+  const isResetPage = location.pathname === '/reset-password'
+
+  const activeNav =
+    location.pathname === '/'
+      ? 'home'
+      : location.pathname.startsWith('/dashboard')
+      ? 'dashboard'
+      : isProfilePage
+      ? 'profile'
+      : 'courses'
+
+  const activeCourseCode = groupMatch?.params?.courseCode || courseMatch?.params?.courseCode || null
+  const activeGroupId = groupMatch?.params?.groupId || null
+
+  const selectedCourse = useMemo(
+    () =>
+      activeCourseCode
+        ? courses.find((c) => c.code.toUpperCase() === decodeURIComponent(activeCourseCode).toUpperCase()) || null
+        : null,
+    [activeCourseCode, courses]
+  )
+
+  const selectedGroup = useMemo(
+    () => (activeGroupId ? allGroups.find((g) => g.id === activeGroupId) || null : null),
+    [activeGroupId, allGroups]
+  )
+
+  const handleOpenCourse = (course) => {
+    if (!course) return
+    recordRecentCourse(course.id)
+    navigate(`/courses/${encodeURIComponent(course.code)}`)
+    window.scrollTo({ top: 0, behavior: 'smooth' })
+  }
+
+  const handleOpenGroup = (group, courseOverride = null) => {
+    if (!group) return
+    const targetCourse = courseOverride || coursesById[group.course_id] || selectedCourse
+    if (!targetCourse) return
+    recordRecentCourse(targetCourse.id)
+    navigate(`/courses/${encodeURIComponent(targetCourse.code)}/groups/${group.id}`)
+    window.scrollTo({ top: 0, behavior: 'smooth' })
+  }
+
+  const handleNavigate = (tab) => {
+    const routeMap = {
+      home: '/',
+      dashboard: '/dashboard',
+      courses: '/courses',
+      profile: '/profile',
+    }
+    navigate(routeMap[tab] || '/courses')
+    if (session?.user) fetchAllData(session.user.id, true)
+    window.scrollTo({ top: 0, behavior: 'smooth' })
+  }
+
+  const handleLogout = async () => {
+    setRecoveryMode(false)
+    await supabase.auth.signOut()
+    navigate('/courses', { replace: true })
+  }
+
   const myGroupIds = useMemo(() => new Set(myMemberships.map((m) => m.group_id)), [myMemberships])
+
+  // Bảo vệ URL trực tiếp: nếu URL trỏ tới môn không tồn tại hoặc nhóm chưa tham gia
+  useEffect(() => {
+    if (!session || loadingData || isResetPage) return
+    if (activeCourseCode && !selectedCourse) {
+      navigate('/courses', { replace: true })
+      showToast(`Không tìm thấy học phần "${decodeURIComponent(activeCourseCode)}".`, 'warn')
+      return
+    }
+    if (activeGroupId && selectedCourse) {
+      if (!selectedGroup) {
+        navigate(`/courses/${encodeURIComponent(selectedCourse.code)}`, { replace: true })
+        showToast('Nhóm ôn tập không tồn tại hoặc đã bị xóa.', 'warn')
+      } else if (!myGroupIds.has(selectedGroup.id)) {
+        navigate(`/courses/${encodeURIComponent(selectedCourse.code)}`, { replace: true })
+        showToast('Bạn cần tham gia nhóm trước khi mở phòng học nhóm.', 'warn')
+      }
+    }
+  }, [
+    session,
+    loadingData,
+    isResetPage,
+    activeCourseCode,
+    activeGroupId,
+    selectedCourse,
+    selectedGroup,
+    myGroupIds,
+    navigate,
+  ])
   const myGroups = useMemo(() => allGroups.filter((g) => myGroupIds.has(g.id)), [allGroups, myGroupIds])
   const myCourseIds = useMemo(() => new Set(myGroups.map((g) => g.course_id)), [myGroups])
 
@@ -368,8 +446,18 @@ export default function App() {
     return <AppShellSkeleton />
   }
 
-  if (!session) {
-    return <Auth />
+  const showRecovery = recoveryMode || (isResetPage && Boolean(session))
+  if (!session || showRecovery) {
+    return (
+      <Auth
+        recoveryMode={showRecovery}
+        onRecoveryComplete={() => {
+          setRecoveryMode(false)
+          navigate(session ? '/courses' : '/', { replace: true })
+          if (session) showToast('Đã đặt lại mật khẩu thành công!')
+        }}
+      />
+    )
   }
 
   // Chỉ tính tài liệu công khai (is_public !== false) cho chỉ số toàn môn & chuông thông báo
@@ -451,7 +539,7 @@ export default function App() {
         selectedCourse={selectedCourse}
         onNavigate={handleNavigate}
         onSelectCourse={handleOpenCourse}
-        onSelectGroup={(g) => setSelectedGroup(g)}
+        onSelectGroup={(g) => handleOpenGroup(g)}
         onLogout={handleLogout}
         profile={profile}
         session={session}
@@ -512,10 +600,7 @@ export default function App() {
                     key={g.id}
                     onClick={() => {
                       const c = coursesById[g.course_id]
-                      if (c) {
-                        handleOpenCourse(c)
-                        setSelectedGroup(g)
-                      }
+                      if (c) handleOpenGroup(g, c)
                       setDrawerOpen(false)
                     }}
                     className={`w-full text-left p-3 rounded-xl border transition cursor-pointer ${
@@ -549,8 +634,16 @@ export default function App() {
       {/* KHUNG TRẮNG NỔI TRUNG TÂM */}
       <main className="flex-1 w-full max-w-[1260px] mx-auto px-3 sm:px-6 py-5 sm:py-6">
         <div className="bg-white border border-[#d6e4f0] rounded-2xl shadow-[0_2px_16px_rgba(0,68,148,0.06)] px-5 sm:px-9 py-6 sm:py-8 min-h-[80vh]">
-          {loadingData && !selectedCourse ? (
+          {loadingData && !selectedCourse && !isProfilePage ? (
             <ContentSkeleton />
+          ) : isProfilePage ? (
+            <ProfilePage
+              session={session}
+              profile={profile}
+              courses={courses}
+              onProfileUpdated={() => fetchAllData(session.user.id, true)}
+              onBack={() => handleNavigate('courses')}
+            />
           ) : selectedCourse ? (
             !selectedGroup ? (
               <CourseDetail
@@ -564,10 +657,10 @@ export default function App() {
                 onToggleEnroll={() => handleToggleEnroll(selectedCourse)}
                 onDataChanged={() => fetchAllData(session.user.id, true)}
                 onBack={() => {
-                  setSelectedCourse(null)
+                  navigate('/courses')
                   fetchAllData(session.user.id, true)
                 }}
-                onSelectGroup={(group) => setSelectedGroup(group)}
+                onSelectGroup={(group) => handleOpenGroup(group, selectedCourse)}
               />
             ) : (
               <GroupRoom
@@ -578,16 +671,14 @@ export default function App() {
                 busySchedules={busySchedules}
                 allMyGroups={myGroups}
                 onBackToCourse={() => {
-                  setSelectedGroup(null)
+                  navigate(`/courses/${encodeURIComponent(selectedCourse.code)}`)
                   fetchAllData(session.user.id, true)
                 }}
                 onBackToCourses={() => {
-                  setSelectedGroup(null)
-                  setSelectedCourse(null)
+                  navigate('/courses')
                   fetchAllData(session.user.id, true)
                 }}
-                onGroupUpdated={(updated) => {
-                  setSelectedGroup(updated)
+                onGroupUpdated={() => {
                   fetchAllData(session.user.id, true)
                 }}
               />
@@ -808,10 +899,7 @@ export default function App() {
                 onSchedulesChange={() => fetchAllData(session.user.id, true)}
                 onOpenGroup={(g) => {
                   const c = coursesById[g.course_id]
-                  if (c) {
-                    handleOpenCourse(c)
-                    setSelectedGroup(g)
-                  }
+                  if (c) handleOpenGroup(g, c)
                 }}
               />
 
@@ -940,10 +1028,7 @@ export default function App() {
                               <div className="flex flex-wrap items-center gap-2">
                                 <button
                                   onClick={() => {
-                                    if (course) {
-                                      handleOpenCourse(course)
-                                      setSelectedGroup(g)
-                                    }
+                                    if (course) handleOpenGroup(g, course)
                                   }}
                                   className="font-semibold text-[14px] text-[#0f6cbf] hover:underline text-left cursor-pointer"
                                 >
@@ -972,10 +1057,7 @@ export default function App() {
 
                           <button
                             onClick={() => {
-                              if (course) {
-                                handleOpenCourse(course)
-                                setSelectedGroup(g)
-                              }
+                              if (course) handleOpenGroup(g, course)
                             }}
                             className="self-start sm:self-center px-3 py-1.5 rounded-md border border-slate-300 bg-white text-xs font-medium text-slate-700 hover:border-[#0f6cbf] hover:text-[#0f6cbf] transition cursor-pointer shrink-0"
                           >
@@ -1063,10 +1145,7 @@ export default function App() {
                                   key={g.id}
                                   onClick={() => {
                                     const c = coursesById[g.course_id]
-                                    if (c) {
-                                      handleOpenCourse(c)
-                                      setSelectedGroup(g)
-                                    }
+                                    if (c) handleOpenGroup(g, c)
                                   }}
                                   className="w-full text-left px-1.5 py-0.5 rounded bg-[#e8f1fb] text-[#0f6cbf] text-[11px] font-medium truncate hover:bg-[#d5e7fa] transition cursor-pointer"
                                   title={`${g.name} — ${g.schedule_text}`}

@@ -1,6 +1,13 @@
 import { useState } from 'react'
 import { supabase } from '../supabaseClient'
 import {
+  COHORTS,
+  SENIOR_COHORTS,
+  FIT_MAJORS,
+  FIT_SPECIALIZATIONS,
+  combineMajorAndSpec,
+} from '../constants/academic'
+import {
   GraduationCap,
   Award,
   Mail,
@@ -12,6 +19,7 @@ import {
   Calendar,
   BookOpen,
   ArrowRight,
+  ArrowLeft,
   AlertCircle,
   CheckCircle2,
   Loader2,
@@ -19,28 +27,8 @@ import {
   Hash,
   Sparkles,
   Layers,
+  KeyRound,
 } from 'lucide-react'
-
-const COHORTS = ['K26', 'K25', 'K24', 'K23', 'K22']
-const SENIOR_COHORTS = ['K24', 'K23', 'K22']
-
-const FIT_MAJORS = [
-  'Nhóm ngành Máy tính và Công nghệ thông tin',
-  'Công nghệ thông tin',
-  'Khoa học máy tính',
-  'Trí tuệ nhân tạo',
-]
-
-const FIT_SPECIALIZATIONS = [
-  'Công nghệ Phần mềm',
-  'Hệ thống Thông tin',
-  'Khoa học Máy tính',
-  'Công nghệ Tri thức',
-  'Thị giác Máy tính',
-  'Mạng máy tính & Viễn thông',
-  'An toàn Thông tin',
-  'Khoa học Dữ liệu',
-]
 
 const DEMO_ACCOUNTS = [
   {
@@ -107,8 +95,9 @@ function mapAuthError(rawMessage = '') {
   return rawMessage || 'Có lỗi xảy ra khi kết nối máy chủ. Vui lòng thử lại.'
 }
 
-export default function Auth() {
+export default function Auth({ recoveryMode = false, onRecoveryComplete }) {
   const [isRegister, setIsRegister] = useState(false)
+  const [isForgot, setIsForgot] = useState(false)
   const [loading, setLoading] = useState(false)
   const [showPassword, setShowPassword] = useState(false)
   const [error, setError] = useState('')
@@ -118,6 +107,7 @@ export default function Auth() {
   // Đăng ký: bắt buộc email đúng chuẩn 10 số@student.hcmus.edu.vn
   const [identifier, setIdentifier] = useState('')
   const [password, setPassword] = useState('')
+  const [confirmPassword, setConfirmPassword] = useState('')
 
   // Thông tin hồ sơ sinh viên Khoa CNTT khi đăng ký mới
   const [fullName, setFullName] = useState('')
@@ -144,6 +134,14 @@ export default function Auth() {
 
   const switchMode = (registerMode) => {
     setIsRegister(registerMode)
+    setIsForgot(false)
+    setError('')
+    setInfoMsg('')
+  }
+
+  const openForgotMode = () => {
+    setIsRegister(false)
+    setIsForgot(true)
     setError('')
     setInfoMsg('')
   }
@@ -192,7 +190,34 @@ export default function Auth() {
     setLoading(true)
 
     try {
-      if (isRegister) {
+      if (recoveryMode) {
+        if (password.length < 6) {
+          throw new Error('Mật khẩu mới cần ít nhất 6 ký tự.')
+        }
+        if (password !== confirmPassword) {
+          throw new Error('Mật khẩu xác nhận không khớp.')
+        }
+        const { error: updateErr } = await supabase.auth.updateUser({ password })
+        if (updateErr) throw updateErr
+        setPassword('')
+        setConfirmPassword('')
+        setInfoMsg('Đã đặt lại mật khẩu thành công! Đang chuyển vào hệ thống...')
+        onRecoveryComplete?.()
+      } else if (isForgot) {
+        const resolvedEmail = normalizeLoginIdentifier(identifier)
+        if (!STUDENT_EMAIL_REGEX.test(resolvedEmail) && !DEMO_EMAIL_REGEX.test(resolvedEmail)) {
+          throw new Error(
+            'Vui lòng nhập Email sinh viên HCMUS (10 chữ số@student.hcmus.edu.vn) để nhận liên kết đặt lại mật khẩu.'
+          )
+        }
+        const { error: resetErr } = await supabase.auth.resetPasswordForEmail(resolvedEmail, {
+          redirectTo: `${window.location.origin}/reset-password`,
+        })
+        if (resetErr) throw resetErr
+        setInfoMsg(
+          `Đã gửi liên kết đặt lại mật khẩu tới ${resolvedEmail}. Vui lòng kiểm tra hộp thư Outlook sinh viên (cả mục Thư rác).`
+        )
+      } else if (isRegister) {
         const cleanEmail = identifier.trim().toLowerCase()
         const match = cleanEmail.match(STUDENT_EMAIL_REGEX)
 
@@ -211,10 +236,7 @@ export default function Auth() {
         }
 
         const mssv8 = match[1]
-        const finalMajor =
-          canPickSpecialization && specialization.trim()
-            ? `${major} · CN: ${specialization.trim()}`
-            : major
+        const finalMajor = combineMajorAndSpec(major, specialization, cohort)
 
         const { data, error: signUpError } = await supabase.auth.signUp({
           email: cleanEmail,
@@ -359,42 +381,66 @@ export default function Auth() {
           </div>
         </div>
 
-        {/* CỘT PHẢI: BIỂU MẪU ĐĂNG NHẬP / ĐĂNG KÝ */}
+        {/* CỘT PHẢI: BIỂU MẪU ĐĂNG NHẬP / ĐĂNG KÝ / QUÊN & ĐẶT LẠI MẬT KHẨU */}
         <div className="lg:col-span-7 p-6 sm:p-8 lg:p-10 flex flex-col justify-center">
           {/* Thanh chuyển Tab gạch chân xanh chuẩn Moodle 4.x */}
-          <div className="flex items-center border-b border-slate-200 mb-6">
+          {!isForgot && !recoveryMode && (
+            <div className="flex items-center border-b border-slate-200 mb-6">
+              <button
+                type="button"
+                onClick={() => switchMode(false)}
+                className={`relative flex-1 pb-3 text-sm font-semibold transition cursor-pointer ${
+                  !isRegister ? 'text-[#0f6cbf]' : 'text-slate-500 hover:text-slate-800'
+                }`}
+              >
+                Đăng nhập
+                {!isRegister && (
+                  <span className="absolute bottom-0 left-0 right-0 h-[3px] bg-[#0f6cbf] rounded-t-xs" />
+                )}
+              </button>
+              <button
+                type="button"
+                onClick={() => switchMode(true)}
+                className={`relative flex-1 pb-3 text-sm font-semibold transition cursor-pointer ${
+                  isRegister ? 'text-[#0f6cbf]' : 'text-slate-500 hover:text-slate-800'
+                }`}
+              >
+                Đăng ký tài khoản mới
+                {isRegister && (
+                  <span className="absolute bottom-0 left-0 right-0 h-[3px] bg-[#0f6cbf] rounded-t-xs" />
+                )}
+              </button>
+            </div>
+          )}
+
+          {isForgot && !recoveryMode && (
             <button
               type="button"
               onClick={() => switchMode(false)}
-              className={`relative flex-1 pb-3 text-sm font-semibold transition cursor-pointer ${
-                !isRegister ? 'text-[#0f6cbf]' : 'text-slate-500 hover:text-slate-800'
-              }`}
+              className="self-start inline-flex items-center gap-1.5 text-xs font-semibold text-[#0f6cbf] hover:underline mb-4 cursor-pointer"
             >
-              Đăng nhập
-              {!isRegister && (
-                <span className="absolute bottom-0 left-0 right-0 h-[3px] bg-[#0f6cbf] rounded-t-xs" />
-              )}
+              <ArrowLeft className="w-3.5 h-3.5" />
+              <span>Quay lại đăng nhập</span>
             </button>
-            <button
-              type="button"
-              onClick={() => switchMode(true)}
-              className={`relative flex-1 pb-3 text-sm font-semibold transition cursor-pointer ${
-                isRegister ? 'text-[#0f6cbf]' : 'text-slate-500 hover:text-slate-800'
-              }`}
-            >
-              Đăng ký tài khoản mới
-              {isRegister && (
-                <span className="absolute bottom-0 left-0 right-0 h-[3px] bg-[#0f6cbf] rounded-t-xs" />
-              )}
-            </button>
-          </div>
+          )}
 
           <div className="mb-5">
-            <h2 className="text-xl font-bold text-[#1d2125] tracking-tight">
-              {isRegister ? 'Tạo hồ sơ sinh viên Khoa CNTT' : 'Chào mừng bạn trở lại'}
+            <h2 className="text-xl font-bold text-[#1d2125] tracking-tight flex items-center gap-2">
+              {(isForgot || recoveryMode) && <KeyRound className="w-5 h-5 text-[#0f6cbf]" />}
+              {recoveryMode
+                ? 'Đặt lại mật khẩu mới'
+                : isForgot
+                ? 'Quên mật khẩu'
+                : isRegister
+                ? 'Tạo hồ sơ sinh viên Khoa CNTT'
+                : 'Chào mừng bạn trở lại'}
             </h2>
             <p className="text-xs sm:text-[13px] text-slate-500 mt-1">
-              {isRegister
+              {recoveryMode
+                ? 'Nhập mật khẩu mới cho tài khoản Study Connect của bạn (tối thiểu 6 ký tự).'
+                : isForgot
+                ? 'Nhập email sinh viên HCMUS đã đăng ký để nhận liên kết khôi phục mật khẩu.'
+                : isRegister
                 ? 'Bắt buộc dùng Email Outlook trường (8 số MSSV + 2 số cuối CCCD)@student.hcmus.edu.vn.'
                 : 'Đăng nhập bằng Email sinh viên HCMUS (10 số) hoặc chọn nhanh tài khoản Demo bên dưới.'}
             </p>
@@ -415,7 +461,8 @@ export default function Auth() {
           )}
 
           <form onSubmit={handleSubmit} className="space-y-4">
-            {/* Email sinh viên HCMUS (đưa lên đầu ở tab Đăng ký để tự trích xuất MSSV 8 số) */}
+            {/* Email sinh viên HCMUS (ẩn khi đang ở màn hình đặt lại mật khẩu mới) */}
+            {!recoveryMode && (
             <div>
               <label htmlFor="auth-identifier" className="block text-xs font-semibold text-slate-700 mb-1.5">
                 {isRegister ? 'Email Outlook sinh viên HCMUS' : 'Email sinh viên HCMUS (hoặc mã Demo 6 số)'}
@@ -472,8 +519,9 @@ export default function Auth() {
                 </div>
               )}
             </div>
+            )}
 
-            {isRegister && (
+            {isRegister && !isForgot && !recoveryMode && (
               <div className="space-y-4 animate-fade-in">
                 {/* Họ tên + MSSV 8 số tự trích xuất (khóa chỉnh sửa để chống giả mạo) */}
                 <div className="grid grid-cols-1 sm:grid-cols-12 gap-3">
@@ -641,13 +689,22 @@ export default function Auth() {
               </div>
             )}
 
-            {/* Mật khẩu */}
+            {/* Mật khẩu (ẩn khi đang gửi email Quên mật khẩu) */}
+            {!isForgot && (
             <div>
               <div className="flex items-center justify-between mb-1.5">
                 <label htmlFor="auth-password" className="block text-xs font-semibold text-slate-700">
-                  Mật khẩu
+                  {recoveryMode ? 'Mật khẩu mới' : 'Mật khẩu'}
                 </label>
-                {isRegister && password.length > 0 && (
+                {!isRegister && !recoveryMode ? (
+                  <button
+                    type="button"
+                    onClick={openForgotMode}
+                    className="text-[11.5px] font-medium text-[#0f6cbf] hover:underline cursor-pointer"
+                  >
+                    Quên mật khẩu?
+                  </button>
+                ) : (isRegister || recoveryMode) && password.length > 0 ? (
                   <span
                     className={`text-[11px] font-medium ${
                       password.length >= 6 ? 'text-emerald-600' : 'text-amber-600'
@@ -655,7 +712,7 @@ export default function Auth() {
                   >
                     {password.length >= 6 ? 'Đạt yêu cầu (≥ 6 ký tự)' : `Còn thiếu ${6 - password.length} ký tự`}
                   </span>
-                )}
+                ) : null}
               </div>
               <div className="relative">
                 <Lock className="w-4 h-4 text-slate-400 absolute left-3.5 top-1/2 -translate-y-1/2" />
@@ -663,7 +720,7 @@ export default function Auth() {
                   id="auth-password"
                   type={showPassword ? 'text' : 'password'}
                   required
-                  autoComplete={isRegister ? 'new-password' : 'current-password'}
+                  autoComplete={isRegister || recoveryMode ? 'new-password' : 'current-password'}
                   placeholder="Nhập ít nhất 6 ký tự"
                   value={password}
                   onChange={(e) => setPassword(e.target.value)}
@@ -679,6 +736,29 @@ export default function Auth() {
                 </button>
               </div>
             </div>
+            )}
+
+            {/* Xác nhận mật khẩu mới (chỉ hiện ở màn hình Đặt lại mật khẩu) */}
+            {recoveryMode && (
+              <div className="animate-fade-in">
+                <label htmlFor="auth-confirm-password" className="block text-xs font-semibold text-slate-700 mb-1.5">
+                  Xác nhận mật khẩu mới
+                </label>
+                <div className="relative">
+                  <Lock className="w-4 h-4 text-slate-400 absolute left-3.5 top-1/2 -translate-y-1/2" />
+                  <input
+                    id="auth-confirm-password"
+                    type={showPassword ? 'text' : 'password'}
+                    required
+                    autoComplete="new-password"
+                    placeholder="Nhập lại mật khẩu mới"
+                    value={confirmPassword}
+                    onChange={(e) => setConfirmPassword(e.target.value)}
+                    className="w-full pl-10 pr-4 py-2.5 bg-white border border-slate-300 rounded-lg text-sm text-slate-900 placeholder:text-slate-400 focus:outline-none focus:border-[#0f6cbf] focus:ring-2 focus:ring-[#0f6cbf]/15 transition"
+                  />
+                </div>
+              </div>
+            )}
 
             {/* Nút gửi */}
             <button
@@ -693,7 +773,15 @@ export default function Auth() {
                 </>
               ) : (
                 <>
-                  <span>{isRegister ? 'Tạo tài khoản Study Connect' : 'Đăng nhập vào hệ thống'}</span>
+                  <span>
+                    {recoveryMode
+                      ? 'Lưu mật khẩu mới'
+                      : isForgot
+                      ? 'Gửi liên kết đặt lại mật khẩu'
+                      : isRegister
+                      ? 'Tạo tài khoản Study Connect'
+                      : 'Đăng nhập vào hệ thống'}
+                  </span>
                   <ArrowRight className="w-4 h-4" />
                 </>
               )}
@@ -701,7 +789,7 @@ export default function Auth() {
           </form>
 
           {/* Khung điền nhanh tài khoản Demo 1 chạm (chỉ hiện ở tab Đăng nhập) */}
-          {!isRegister && (
+          {!isRegister && !isForgot && !recoveryMode && (
             <div className="mt-5 p-3.5 rounded-xl bg-[#f5f9fe] border border-[#d6e5f5]">
               <div className="flex items-center justify-between gap-2 mb-2.5">
                 <span className="inline-flex items-center gap-1.5 text-[11.5px] font-bold text-[#004494]">
@@ -742,6 +830,7 @@ export default function Auth() {
           )}
 
           {/* Dòng chuyển đổi nhanh */}
+          {!isForgot && !recoveryMode && (
           <div className="mt-5 pt-4 border-t border-slate-100 text-center text-xs text-slate-500">
             {isRegister ? (
               <>
@@ -767,6 +856,7 @@ export default function Auth() {
               </>
             )}
           </div>
+          )}
         </div>
       </div>
 
