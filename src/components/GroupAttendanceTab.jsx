@@ -1,5 +1,6 @@
 import { useMemo, useState } from 'react'
 import { supabase } from '../supabaseClient'
+import ConfirmModal from './ConfirmModal'
 import {
   ClipboardCheck,
   Plus,
@@ -88,6 +89,8 @@ export default function GroupAttendanceTab({
   const [editingNoteUserId, setEditingNoteUserId] = useState(null)
   const [noteDraft, setNoteDraft] = useState('')
   const [formError, setFormError] = useState('')
+  const [confirmState, setConfirmState] = useState(null)
+  const [confirmBusy, setConfirmBusy] = useState(false)
 
   const [sessionForm, setSessionForm] = useState(() => ({
     title: '',
@@ -176,15 +179,30 @@ export default function GroupAttendanceTab({
     await onRefresh?.()
   }
 
-  const handleDeleteSession = async (sessionObj) => {
-    if (!window.confirm(`Xóa buổi điểm danh "${sessionObj.title}" và toàn bộ dữ liệu chấm công buổi này?`)) return
-    const { error } = await supabase.from('attendance_sessions').delete().eq('id', sessionObj.id)
-    if (error) {
-      onToast?.('Không thể xóa buổi điểm danh: ' + error.message)
-      return
-    }
-    onToast?.('Đã xóa buổi điểm danh.')
-    await onRefresh?.()
+  const handleDeleteSession = (sessionObj) => {
+    setConfirmState({
+      title: 'Xóa buổi điểm danh?',
+      description: `Xóa buổi "${sessionObj.title}" sẽ xóa toàn bộ dữ liệu chấm công của buổi học này.`,
+      confirmText: 'Xóa buổi học',
+      tone: 'danger',
+      action: async () => {
+        const { error } = await supabase.from('attendance_sessions').delete().eq('id', sessionObj.id)
+        if (error) {
+          onToast?.('Không thể xóa buổi điểm danh: ' + error.message)
+          return
+        }
+        onToast?.('Đã xóa buổi điểm danh.')
+        await onRefresh?.()
+      },
+    })
+  }
+
+  const runConfirm = async () => {
+    if (!confirmState?.action) return
+    setConfirmBusy(true)
+    await confirmState.action()
+    setConfirmBusy(false)
+    setConfirmState(null)
   }
 
   const handleMarkStatus = async (targetUserId, status) => {
@@ -920,6 +938,17 @@ export default function GroupAttendanceTab({
           </div>
         </div>
       )}
+
+      <ConfirmModal
+        open={Boolean(confirmState)}
+        title={confirmState?.title}
+        description={confirmState?.description}
+        confirmText={confirmState?.confirmText}
+        tone={confirmState?.tone}
+        loading={confirmBusy}
+        onConfirm={runConfirm}
+        onCancel={() => setConfirmState(null)}
+      />
     </div>
   )
 }

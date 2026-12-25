@@ -76,6 +76,9 @@ Tài liệu ngữ cảnh kỹ thuật và nghiệp vụ dùng để bàn giao ch
   - Xử lý triệt để toàn bộ cảnh báo `oxlint` về **`0 errors / 0 warnings`** theo chuẩn React 19 Compiler.
   - Thêm bộ unit test `src/utils/scheduleConflict.test.js` (`npm test` chạy bằng `node --test`, không thêm dependency).
   - Xóa file rác template Vite (`src/App.css`, `src/assets/*`, `public/favicon.svg`, `public/icons.svg`, `.code`) và viết lại `README.md` chuẩn Study Connect.
+- **Cụm P2.2 (ConfirmModal & Trạng thái tuyển SV của nhóm):**
+  - Thêm `src/components/ConfirmModal.jsx` và thay thế toàn bộ 12 `window.confirm` trong `CourseDetail.jsx`, `GroupRoom.jsx`, `GroupAttendanceTab.jsx`, `GroupResourcesTab.jsx`.
+  - Kích hoạt `study_groups.status` (`Đang mở` / `Tạm đóng tuyển` / `Đã kết thúc`) đồng bộ từ DB (`20261226_p2_2_group_status_guard.sql`: CHECK constraint + trigger chặn SV mới vào khi nhóm đóng) đến UI (badge, chỉnh trạng thái trong modal sửa nhóm, khóa nút đăng ký và lọc `Còn chỗ`).
 
 ## 5. Quy ước làm việc khi tiếp quản
 - Nếu yêu cầu mới thiếu dữ kiện quan trọng hoặc có điểm chưa rõ, cần hỏi trực tiếp để chốt trước khi sửa code/SQL.

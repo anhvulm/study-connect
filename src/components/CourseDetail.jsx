@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useMemo, useState } from 'react'
 import { supabase } from '../supabaseClient'
 import { WEEKDAYS, checkScheduleConflicts } from '../utils/scheduleConflict'
+import ConfirmModal from './ConfirmModal'
 import {
   ACCEPTED_RESOURCE_TYPES,
   formatFileSize,
@@ -181,6 +182,16 @@ export default function CourseDetail({
   })
   const [resourceUploadMode, setResourceUploadMode] = useState('link') // 'link' | 'file'
   const [selectedResourceFile, setSelectedResourceFile] = useState(null)
+  const [confirmState, setConfirmState] = useState(null)
+  const [confirmBusy, setConfirmBusy] = useState(false)
+
+  const runConfirm = async () => {
+    if (!confirmState?.action) return
+    setConfirmBusy(true)
+    await confirmState.action()
+    setConfirmBusy(false)
+    setConfirmState(null)
+  }
 
   const userId = session.user.id
   const lecturers = Array.isArray(course.lecturers) ? course.lecturers : []
@@ -398,35 +409,25 @@ export default function CourseDetail({
     await fetchCourseData()
   }
 
-  const handleDeleteTip = async (tipId) => {
-    if (!window.confirm('Bạn chắc chắn muốn xóa bài chia sẻ này?')) return
-    const { error } = await supabase.from('senior_tips').delete().eq('id', tipId)
-    if (error) {
-      setActionMsg({ type: 'warn', text: 'Không thể xóa bài chia sẻ: ' + error.message })
-      return
-    }
-    await fetchCourseData()
-    onDataChanged?.()
+  const handleDeleteTip = (tipId) => {
+    setConfirmState({
+      title: 'Xóa bài chia sẻ?',
+      description: 'Bạn chắc chắn muốn xóa bài chia sẻ kinh nghiệm này? Không thể hoàn tác.',
+      confirmText: 'Xóa bài',
+      tone: 'danger',
+      action: async () => {
+        const { error } = await supabase.from('senior_tips').delete().eq('id', tipId)
+        if (error) {
+          setActionMsg({ type: 'warn', text: 'Không thể xóa bài chia sẻ: ' + error.message })
+          return
+        }
+        await fetchCourseData()
+        onDataChanged?.()
+      },
+    })
   }
 
-  const handleCreateGroup = async (e) => {
-    e.preventDefault()
-    if (!isEnrolled) {
-      setFormError('Bạn phải đăng ký học phần này trước khi tạo nhóm.')
-      return
-    }
-
-    if (newGroupConflict.hasConflict) {
-      const reasons = [
-        ...newGroupConflict.busyConflicts.map((c) => `• Lịch bận cá nhân: ${c.message}`),
-        ...newGroupConflict.groupConflicts.map((c) => `• Trùng nhóm đang học: ${c.message}`),
-      ].join('\n')
-      const proceed = window.confirm(
-        `Khung giờ bạn chọn đang bị trùng lịch:\n${reasons}\n\nBạn vẫn muốn tạo nhóm với khung giờ này chứ?`
-      )
-      if (!proceed) return
-    }
-
+  const executeCreateGroup = async () => {
     setFormError('')
     setSubmitting(true)
 
@@ -495,6 +496,32 @@ export default function CourseDetail({
     onDataChanged?.()
   }
 
+  const handleCreateGroup = async (e) => {
+    e.preventDefault()
+    if (!isEnrolled) {
+      setFormError('Bạn phải đăng ký học phần này trước khi tạo nhóm.')
+      return
+    }
+
+    if (newGroupConflict.hasConflict) {
+      const details = [
+        ...newGroupConflict.busyConflicts.map((c) => `Lịch bận cá nhân: ${c.message}`),
+        ...newGroupConflict.groupConflicts.map((c) => `Trùng nhóm đang học: ${c.message}`),
+      ]
+      setConfirmState({
+        title: 'Khung giờ tạo nhóm bị trùng lịch',
+        description: 'Khung giờ bạn chọn đang trùng với lịch hiện tại. Bạn vẫn muốn tạo nhóm chứ?',
+        details,
+        confirmText: 'Vẫn tạo nhóm',
+        tone: 'warn',
+        action: executeCreateGroup,
+      })
+      return
+    }
+
+    await executeCreateGroup()
+  }
+
   const handleJoinGroup = async (group) => {
     if (!isEnrolled) {
       setActionMsg({
@@ -514,60 +541,88 @@ export default function CourseDetail({
       return
     }
 
+    if (!isMentorJoining && (group.status || 'Đang mở') !== 'Đang mở') {
+      setActionMsg({ type: 'warn', text: `Nhóm đang ở trạng thái "${group.status}", không nhận thêm sinh viên mới.` })
+      return
+    }
+
+    const doJoin = async () => {
+      const { error } = await supabase.from('group_members').insert([
+        {
+          group_id: group.id,
+          user_id: userId,
+          role: isMentorJoining ? 'mentor' : 'member',
+          status: 'ACCEPTED',
+        },
+      ])
+      if (error) {
+        setActionMsg({ type: 'warn', text: 'Không thể tham gia nhóm: ' + error.message })
+        await fetchCourseData()
+        onDataChanged?.()
+        return
+      }
+      setActionMsg({ type: 'info', text: `Bạn đã tham gia nhóm "${group.name}".` })
+      await fetchCourseData()
+      onDataChanged?.()
+    }
+
     // Cảnh báo xung đột lịch bận hoặc trùng giờ với nhóm khác trước khi cho đăng ký
     const conflict = checkScheduleConflicts(group, busySchedules, allMyGroups, group.id)
     if (conflict.hasConflict) {
-      const reasons = [
-        ...conflict.busyConflicts.map((c) => `• Trùng lịch bận cá nhân: ${c.message}`),
-        ...conflict.groupConflicts.map((c) => `• Trùng nhóm đang tham gia: ${c.message}`),
-      ].join('\n')
-      const confirmed = window.confirm(
-        `Cảnh báo xung đột lịch học với nhóm "${group.name}":\n${reasons}\n\nBạn vẫn muốn đăng ký tham gia nhóm này chứ?`
-      )
-      if (!confirmed) return
+      const details = [
+        ...conflict.busyConflicts.map((c) => `Trùng lịch bận cá nhân: ${c.message}`),
+        ...conflict.groupConflicts.map((c) => `Trùng nhóm đang tham gia: ${c.message}`),
+      ]
+      setConfirmState({
+        title: `Cảnh báo xung đột lịch — ${group.name}`,
+        description: 'Khung giờ học của nhóm này bị trùng với lịch hiện tại của bạn. Bạn vẫn muốn đăng ký chứ?',
+        details,
+        confirmText: 'Vẫn đăng ký nhóm',
+        tone: 'warn',
+        action: doJoin,
+      })
+      return
     }
 
-    const { error } = await supabase.from('group_members').insert([
-      {
-        group_id: group.id,
-        user_id: userId,
-        role: isMentorJoining ? 'mentor' : 'member',
-        status: 'ACCEPTED',
+    await doJoin()
+  }
+
+  const handleLeaveGroup = (groupId) => {
+    setConfirmState({
+      title: 'Rời khỏi nhóm ôn tập?',
+      description: 'Bạn chắc chắn muốn rời khỏi nhóm ôn tập này?',
+      confirmText: 'Rời nhóm',
+      tone: 'warn',
+      action: async () => {
+        const { error } = await supabase.from('group_members').delete().eq('group_id', groupId).eq('user_id', userId)
+        if (error) {
+          setActionMsg({ type: 'warn', text: 'Không thể rời nhóm: ' + error.message })
+          return
+        }
+        setActionMsg({ type: 'info', text: 'Bạn đã rời khỏi nhóm ôn tập.' })
+        await fetchCourseData()
+        onDataChanged?.()
       },
-    ])
-    if (error) {
-      setActionMsg({ type: 'warn', text: 'Không thể tham gia nhóm: ' + error.message })
-      await fetchCourseData()
-      onDataChanged?.()
-      return
-    }
-    setActionMsg({ type: 'info', text: `Bạn đã tham gia nhóm "${group.name}".` })
-    await fetchCourseData()
-    onDataChanged?.()
+    })
   }
 
-  const handleLeaveGroup = async (groupId) => {
-    if (!window.confirm('Bạn muốn rời khỏi nhóm ôn tập này?')) return
-    const { error } = await supabase.from('group_members').delete().eq('group_id', groupId).eq('user_id', userId)
-    if (error) {
-      setActionMsg({ type: 'warn', text: 'Không thể rời nhóm: ' + error.message })
-      return
-    }
-    setActionMsg({ type: 'info', text: 'Bạn đã rời khỏi nhóm ôn tập.' })
-    await fetchCourseData()
-    onDataChanged?.()
-  }
-
-  const handleDeleteGroup = async (groupId) => {
-    if (!window.confirm('Xóa nhóm sẽ xóa toàn bộ lịch học, điểm danh và thảo luận của nhóm. Tiếp tục?')) return
-    const { error } = await supabase.from('study_groups').delete().eq('id', groupId)
-    if (error) {
-      setActionMsg({ type: 'warn', text: 'Không thể xóa nhóm: ' + error.message })
-      return
-    }
-    setActionMsg({ type: 'info', text: 'Đã xóa nhóm ôn tập.' })
-    await fetchCourseData()
-    onDataChanged?.()
+  const handleDeleteGroup = (groupId) => {
+    setConfirmState({
+      title: 'Xóa nhóm ôn tập?',
+      description: 'Xóa nhóm sẽ xóa toàn bộ lịch học, điểm danh và thảo luận của nhóm. Không thể hoàn tác.',
+      confirmText: 'Xóa nhóm',
+      tone: 'danger',
+      action: async () => {
+        const { error } = await supabase.from('study_groups').delete().eq('id', groupId)
+        if (error) {
+          setActionMsg({ type: 'warn', text: 'Không thể xóa nhóm: ' + error.message })
+          return
+        }
+        setActionMsg({ type: 'info', text: 'Đã xóa nhóm ôn tập.' })
+        await fetchCourseData()
+        onDataChanged?.()
+      },
+    })
   }
 
   const handleAddResource = async (e) => {
@@ -628,18 +683,25 @@ export default function CourseDetail({
     onDataChanged?.()
   }
 
-  const handleDeleteResource = async (resObj) => {
-    if (!window.confirm('Bạn muốn xóa tài liệu này?')) return
-    const { error } = await supabase.from('resources').delete().eq('id', resObj.id)
-    if (error) {
-      setActionMsg({ type: 'warn', text: 'Không thể xóa tài liệu: ' + error.message })
-      return
-    }
-    if (resObj.storage_path) {
-      await removeStudyResourceFile(resObj.storage_path)
-    }
-    await fetchCourseData()
-    onDataChanged?.()
+  const handleDeleteResource = (resObj) => {
+    setConfirmState({
+      title: 'Xóa tài liệu công khai?',
+      description: `Bạn có chắc muốn xóa tài liệu "${resObj.title}" khỏi kho tài liệu môn học?`,
+      confirmText: 'Xóa tài liệu',
+      tone: 'danger',
+      action: async () => {
+        const { error } = await supabase.from('resources').delete().eq('id', resObj.id)
+        if (error) {
+          setActionMsg({ type: 'warn', text: 'Không thể xóa tài liệu: ' + error.message })
+          return
+        }
+        if (resObj.storage_path) {
+          await removeStudyResourceFile(resObj.storage_path)
+        }
+        await fetchCourseData()
+        onDataChanged?.()
+      },
+    })
   }
 
   // --- DỮ LIỆU ĐÃ LỌC & TỔNG HỢP ---
@@ -656,10 +718,11 @@ export default function CourseDetail({
     const groupMembers = members.filter((m) => m.group_id === g.id)
     const studentCount = groupMembers.filter((m) => m.role !== 'mentor').length
     const isFull = studentCount >= g.max_members
+    const isClosed = (g.status || 'Đang mở') !== 'Đang mở'
 
     if (goalFilter !== 'Tất cả' && g.goal !== goalFilter) return false
     if (formatFilter !== 'Tất cả' && g.format !== formatFilter) return false
-    if (onlyAvailable && isFull) return false
+    if (onlyAvailable && (isFull || isClosed)) return false
     if (onlyNoConflict) {
       const conflict = checkScheduleConflicts(g, busySchedules, allMyGroups, g.id)
       if (conflict.hasConflict) return false
@@ -843,6 +906,7 @@ export default function CourseDetail({
           const isMember = groupMembers.some((m) => m.user_id === userId)
           const isCreator = group.creator_id === userId
           const isFull = !profile?.is_senior && studentCount >= group.max_members
+          const isGroupClosed = !profile?.is_senior && (group.status || 'Đang mở') !== 'Đang mở'
           const creatorProfile = profilesMap[group.creator_id]
           const conflict = checkScheduleConflicts(group, busySchedules, allMyGroups, group.id)
 
@@ -908,6 +972,18 @@ export default function CourseDetail({
                         {group.format === 'Offline' ? <MapPin className="w-3 h-3" /> : <Video className="w-3 h-3" />}
                         {group.format}
                       </span>
+
+                      {(group.status || 'Đang mở') !== 'Đang mở' && (
+                        <span
+                          className={`px-2 py-0.5 rounded-full border text-[11px] font-semibold ${
+                            group.status === 'Đã kết thúc'
+                              ? 'bg-slate-100 border-slate-300 text-slate-600'
+                              : 'bg-amber-50 border-amber-300 text-amber-800'
+                          }`}
+                        >
+                          {group.status}
+                        </span>
+                      )}
                     </div>
 
                     {group.description && (
@@ -1054,7 +1130,7 @@ export default function CourseDetail({
                     </button>
                   ) : (
                     <button
-                      disabled={isFull}
+                      disabled={isFull || isGroupClosed}
                       onClick={() => handleJoinGroup(group)}
                       className={`inline-flex items-center gap-1.5 px-3.5 py-2 rounded-lg disabled:bg-slate-200 disabled:text-slate-500 text-white text-xs font-semibold transition cursor-pointer ${
                         conflict.hasConflict
@@ -1062,13 +1138,15 @@ export default function CourseDetail({
                           : 'bg-emerald-600 hover:bg-emerald-700'
                       }`}
                     >
-                      {conflict.hasConflict ? (
+                      {conflict.hasConflict && !isGroupClosed ? (
                         <AlertTriangle className="w-3.5 h-3.5" />
                       ) : (
                         <UserPlus className="w-3.5 h-3.5" />
                       )}
                       <span>
-                        {isFull
+                        {isGroupClosed
+                          ? group.status
+                          : isFull
                           ? 'Nhóm đã đầy'
                           : conflict.hasConflict
                           ? 'Vẫn đăng ký (Trùng lịch)'
@@ -2362,6 +2440,18 @@ export default function CourseDetail({
           </div>
         </div>
       )}
+
+      <ConfirmModal
+        open={Boolean(confirmState)}
+        title={confirmState?.title}
+        description={confirmState?.description}
+        details={confirmState?.details}
+        confirmText={confirmState?.confirmText}
+        tone={confirmState?.tone}
+        loading={confirmBusy}
+        onConfirm={runConfirm}
+        onCancel={() => setConfirmState(null)}
+      />
     </div>
   )
 }

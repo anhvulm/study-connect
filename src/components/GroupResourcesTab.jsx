@@ -1,5 +1,6 @@
 import { useMemo, useState } from 'react'
 import { supabase } from '../supabaseClient'
+import ConfirmModal from './ConfirmModal'
 import {
   ACCEPTED_RESOURCE_TYPES,
   formatFileSize,
@@ -46,6 +47,8 @@ export default function GroupResourcesTab({
   const [formError, setFormError] = useState('')
   const [uploadMode, setUploadMode] = useState('link') // 'link' | 'file'
   const [selectedFile, setSelectedFile] = useState(null)
+  const [confirmState, setConfirmState] = useState(null)
+  const [confirmBusy, setConfirmBusy] = useState(false)
 
   const [resourceForm, setResourceForm] = useState({
     title: '',
@@ -188,18 +191,33 @@ export default function GroupResourcesTab({
     }
   }
 
-  const handleDeleteResource = async (resObj) => {
-    if (!window.confirm('Bạn muốn xóa tài liệu này khỏi nhóm?')) return
-    const { error } = await supabase.from('resources').delete().eq('id', resObj.id)
-    if (error) {
-      onToast?.('Không thể xóa tài liệu: ' + error.message)
-      return
-    }
-    if (resObj.storage_path) {
-      await removeStudyResourceFile(resObj.storage_path)
-    }
-    onToast?.('Đã xóa tài liệu nhóm.')
-    await onRefresh?.()
+  const handleDeleteResource = (resObj) => {
+    setConfirmState({
+      title: 'Xóa tài liệu nhóm?',
+      description: `Bạn có chắc muốn xóa tài liệu "${resObj.title}" khỏi nhóm? Hành động này không thể hoàn tác.`,
+      confirmText: 'Xóa tài liệu',
+      tone: 'danger',
+      action: async () => {
+        const { error } = await supabase.from('resources').delete().eq('id', resObj.id)
+        if (error) {
+          onToast?.('Không thể xóa tài liệu: ' + error.message)
+          return
+        }
+        if (resObj.storage_path) {
+          await removeStudyResourceFile(resObj.storage_path)
+        }
+        onToast?.('Đã xóa tài liệu nhóm.')
+        await onRefresh?.()
+      },
+    })
+  }
+
+  const runConfirm = async () => {
+    if (!confirmState?.action) return
+    setConfirmBusy(true)
+    await confirmState.action()
+    setConfirmBusy(false)
+    setConfirmState(null)
   }
 
   return (
@@ -572,6 +590,17 @@ export default function GroupResourcesTab({
           </div>
         </div>
       )}
+
+      <ConfirmModal
+        open={Boolean(confirmState)}
+        title={confirmState?.title}
+        description={confirmState?.description}
+        confirmText={confirmState?.confirmText}
+        tone={confirmState?.tone}
+        loading={confirmBusy}
+        onConfirm={runConfirm}
+        onCancel={() => setConfirmState(null)}
+      />
     </div>
   )
 }
