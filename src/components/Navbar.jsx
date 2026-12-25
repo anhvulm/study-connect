@@ -17,6 +17,9 @@ import {
   CheckCircle2,
   Hash,
   UserCog,
+  AlertTriangle,
+  Calendar,
+  Globe,
 } from 'lucide-react'
 
 function getInitials(name) {
@@ -49,7 +52,10 @@ export default function Navbar({
   courses,
   myGroups,
   coursesById,
-  notifications,
+  notifications = [],
+  onMarkNotifRead,
+  onMarkAllNotifsRead,
+  onOpenNotifPath,
   enrolledCourseIds = new Set(),
 }) {
   const [openPanel, setOpenPanel] = useState(null) // 'notif' | 'groups' | 'user' | null
@@ -60,53 +66,23 @@ export default function Navbar({
   const navRef = useRef(null)
   const searchInputRef = useRef(null)
 
-  const storageKey = `sc_read_notifs_${session?.user?.id || 'guest'}`
-
-  const [readIds, setReadIds] = useState(() => {
-    try {
-      const saved = localStorage.getItem(storageKey)
-      return saved ? JSON.parse(saved) : []
-    } catch {
-      return []
-    }
-  })
-
-  // Đồng bộ lại danh sách thông báo đã đọc khi đổi tài khoản
-  useEffect(() => {
-    try {
-      const saved = localStorage.getItem(storageKey)
-      setReadIds(saved ? JSON.parse(saved) : [])
-    } catch {
-      setReadIds([])
-    }
-  }, [storageKey])
-
-  const saveReadIds = (nextArray) => {
-    const unique = Array.from(new Set(nextArray)).slice(-100)
-    setReadIds(unique)
-    try {
-      localStorage.setItem(storageKey, JSON.stringify(unique))
-    } catch {
-      // Bỏ qua nếu trình duyệt chặn localStorage
-    }
-  }
-
-  const readSet = useMemo(() => new Set(readIds), [readIds])
   const unreadCount = useMemo(
-    () => notifications.filter((n) => !readSet.has(n.id)).length,
-    [notifications, readSet]
+    () => notifications.filter((n) => !n.is_read).length,
+    [notifications]
   )
 
   const handleMarkAllRead = () => {
-    if (notifications.length === 0) return
-    saveReadIds([...readIds, ...notifications.map((n) => n.id)])
+    if (unreadCount === 0) return
+    onMarkAllNotifsRead?.()
   }
 
   const handleOpenNotification = (notif) => {
-    if (!readSet.has(notif.id)) {
-      saveReadIds([...readIds, notif.id])
+    if (!notif.is_read) {
+      onMarkNotifRead?.(notif.id)
     }
-    if (notif.course) {
+    if (notif.link_path && onOpenNotifPath) {
+      onOpenNotifPath(notif.link_path)
+    } else if (notif.course) {
       onSelectCourse(notif.course)
     }
     setOpenPanel(null)
@@ -357,11 +333,25 @@ export default function Navbar({
                   <div className="max-h-80 overflow-y-auto divide-y divide-slate-200/80">
                     {notifications.length === 0 ? (
                       <div className="p-6 text-center text-xs text-slate-500">
-                        Chưa có thông báo mới nào từ các môn học.
+                        Chưa có thông báo cá nhân nào. Khi có thành viên mới, lịch chốt, điểm danh hoặc tài liệu cần vote 60%, bạn sẽ nhận được ngay tại đây.
                       </div>
                     ) : (
                       notifications.map((n) => {
-                        const isUnread = !readSet.has(n.id)
+                        const isUnread = !n.is_read
+                        const iconMeta =
+                          n.type === 'attendance_danger' || n.type === 'attendance_absent'
+                            ? { cls: 'bg-red-50 text-red-600 border border-red-200', Icon: AlertTriangle }
+                            : n.type === 'member_joined'
+                            ? { cls: 'bg-emerald-50 text-emerald-700 border border-emerald-200', Icon: Users }
+                            : n.type === 'schedule_finalized'
+                            ? { cls: 'bg-indigo-50 text-indigo-700 border border-indigo-200', Icon: Calendar }
+                            : n.type === 'resource_public_approved'
+                            ? { cls: 'bg-emerald-50 text-emerald-700 border border-emerald-200', Icon: Globe }
+                            : n.type === 'tip'
+                            ? { cls: 'bg-amber-50 text-amber-600 border border-amber-200', Icon: Award }
+                            : { cls: 'bg-blue-50 text-[#0f6cbf] border border-blue-200', Icon: FileText }
+                        const NotifIcon = iconMeta.Icon
+
                         return (
                           <div
                             key={n.id}
@@ -372,17 +362,9 @@ export default function Navbar({
                           >
                             <div className="flex items-start gap-2.5">
                               <div
-                                className={`w-7 h-7 rounded-lg flex items-center justify-center shrink-0 mt-0.5 ${
-                                  n.type === 'tip'
-                                    ? 'bg-amber-50 text-amber-600 border border-amber-200'
-                                    : 'bg-blue-50 text-[#0f6cbf] border border-blue-200'
-                                }`}
+                                className={`w-7 h-7 rounded-lg flex items-center justify-center shrink-0 mt-0.5 ${iconMeta.cls}`}
                               >
-                                {n.type === 'tip' ? (
-                                  <Award className="w-3.5 h-3.5" />
-                                ) : (
-                                  <FileText className="w-3.5 h-3.5" />
-                                )}
+                                <NotifIcon className="w-3.5 h-3.5" />
                               </div>
 
                               <div className="min-w-0 flex-1">
@@ -402,11 +384,19 @@ export default function Navbar({
                                   )}
                                 </div>
 
+                                {(n.body || n.sub) && (
+                                  <p className="text-[11.5px] text-slate-500 mt-0.5 line-clamp-2">
+                                    {n.body || n.sub}
+                                  </p>
+                                )}
+
                                 <div className="flex items-center justify-between gap-2 mt-1.5">
-                                  <span className="text-[11px] text-slate-500">
-                                    {formatRelativeTime(n.created_at)} · {n.sub}
+                                  <span className="text-[11px] text-slate-400">
+                                    {formatRelativeTime(n.created_at)}
                                   </span>
-                                  <span className="text-[11px] font-medium text-[#0f6cbf]">Xem chi tiết</span>
+                                  {n.link_path && (
+                                    <span className="text-[11px] font-medium text-[#0f6cbf]">Xem chi tiết</span>
+                                  )}
                                 </div>
                               </div>
                             </div>

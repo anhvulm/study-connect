@@ -110,6 +110,7 @@ export default function App() {
   const [busySchedules, setBusySchedules] = useState([])
   const [allTips, setAllTips] = useState([])
   const [allResources, setAllResources] = useState([])
+  const [personalNotifications, setPersonalNotifications] = useState([])
 
   // Ghi nhớ 3 môn truy cập gần đây theo từng tài khoản
   const [recentCourseIds, setRecentCourseIds] = useState([])
@@ -189,6 +190,7 @@ export default function App() {
       { data: busyData },
       { data: tipsData },
       { data: resourcesData },
+      { data: notifData },
     ] = await Promise.all([
       supabase.from('profiles').select('*').eq('id', userId).single(),
       supabase.from('courses').select('*').order('code', { ascending: true }),
@@ -209,6 +211,12 @@ export default function App() {
         .select('id, title, tag, course_id, is_public, created_at')
         .eq('is_public', true)
         .order('created_at', { ascending: false }),
+      supabase
+        .from('notifications')
+        .select('*')
+        .eq('user_id', userId)
+        .order('created_at', { ascending: false })
+        .limit(30),
     ])
 
     if (profileData) setProfile(profileData)
@@ -219,6 +227,7 @@ export default function App() {
     setBusySchedules(busyData || [])
     setAllTips(tipsData || [])
     setAllResources(resourcesData || [])
+    setPersonalNotifications(notifData || [])
     setLoadingData(false)
   }
 
@@ -236,8 +245,94 @@ export default function App() {
       setRecentCourseIds([])
       setMyEnrollments([])
       setBusySchedules([])
+      setPersonalNotifications([])
     }
   }, [session])
+
+  // Nhận thông báo cá nhân Realtime từ Supabase
+  useEffect(() => {
+    const uid = session?.user?.id
+    if (!uid) return
+    const channel = supabase
+      .channel(`user-notifications-${uid}`)
+      .on(
+        'postgres_changes',
+        {
+          event: 'INSERT',
+          schema: 'public',
+          table: 'notifications',
+          filter: `user_id=eq.${uid}`,
+        },
+        (payload) => {
+          const incoming = payload.new
+          if (!incoming?.id) return
+          setPersonalNotifications((prev) =>
+            prev.some((n) => n.id === incoming.id) ? prev : [incoming, ...prev].slice(0, 30)
+          )
+        }
+      )
+      .on(
+        'postgres_changes',
+        {
+          event: 'UPDATE',
+          schema: 'public',
+          table: 'notifications',
+          filter: `user_id=eq.${uid}`,
+        },
+        (payload) => {
+          const updated = payload.new
+          if (!updated?.id) return
+          setPersonalNotifications((prev) => prev.map((n) => (n.id === updated.id ? updated : n)))
+        }
+      )
+      .on(
+        'postgres_changes',
+        {
+          event: 'DELETE',
+          schema: 'public',
+          table: 'notifications',
+          filter: `user_id=eq.${uid}`,
+        },
+        (payload) => {
+          const removedId = payload.old?.id
+          if (!removedId) return
+          setPersonalNotifications((prev) => prev.filter((n) => n.id !== removedId))
+        }
+      )
+      .subscribe()
+
+    return () => {
+      supabase.removeChannel(channel)
+    }
+  }, [session?.user?.id])
+
+  const handleMarkNotifRead = async (notifId) => {
+    if (!session?.user?.id || !notifId) return
+    setPersonalNotifications((prev) =>
+      prev.map((n) => (n.id === notifId ? { ...n, is_read: true } : n))
+    )
+    await supabase
+      .from('notifications')
+      .update({ is_read: true })
+      .eq('id', notifId)
+      .eq('user_id', session.user.id)
+  }
+
+  const handleMarkAllNotifsRead = async () => {
+    if (!session?.user?.id) return
+    setPersonalNotifications((prev) => prev.map((n) => ({ ...n, is_read: true })))
+    await supabase
+      .from('notifications')
+      .update({ is_read: true })
+      .eq('user_id', session.user.id)
+      .eq('is_read', false)
+  }
+
+  const handleOpenNotifPath = (linkPath) => {
+    if (!linkPath) return
+    navigate(linkPath)
+    window.scrollTo({ top: 0, behavior: 'smooth' })
+  }
 
   const recordRecentCourse = (courseId) => {
     if (!session?.user || !courseId) return
@@ -466,27 +561,8 @@ export default function App() {
   // 3 môn truy cập gần đây
   const recentCourses = recentCourseIds.map((id) => coursesById[id]).filter(Boolean)
 
-  // Danh sách thông báo cho chuông góc phải
-  const notifications = [
-    ...allTips.slice(0, 6).map((t) => ({
-      id: `tip-${t.id}`,
-      type: 'tip',
-      title: `Kinh nghiệm khóa trên: ${t.title}`,
-      sub: coursesById[t.course_id]?.code || 'Môn học',
-      created_at: t.created_at,
-      course: coursesById[t.course_id],
-    })),
-    ...publicResources.slice(0, 6).map((r) => ({
-      id: `res-${r.id}`,
-      type: 'resource',
-      title: `Tài liệu mới [${r.tag}]: ${r.title}`,
-      sub: coursesById[r.course_id]?.code || 'Môn học',
-      created_at: r.created_at,
-      course: coursesById[r.course_id],
-    })),
-  ]
-    .sort((a, b) => new Date(b.created_at) - new Date(a.created_at))
-    .slice(0, 8)
+  // Thông báo cá nhân hóa từ bảng public.notifications (đồng bộ Realtime)
+  const notifications = personalNotifications
 
   const displayedCourses = courses
     .filter((c) => {
@@ -547,6 +623,9 @@ export default function App() {
         myGroups={myGroups}
         coursesById={coursesById}
         notifications={notifications}
+        onMarkNotifRead={handleMarkNotifRead}
+        onMarkAllNotifsRead={handleMarkAllNotifsRead}
+        onOpenNotifPath={handleOpenNotifPath}
         enrolledCourseIds={enrolledCourseIds}
       />
 

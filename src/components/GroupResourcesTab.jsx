@@ -1,6 +1,12 @@
 import { useMemo, useState } from 'react'
 import { supabase } from '../supabaseClient'
 import {
+  ACCEPTED_RESOURCE_TYPES,
+  formatFileSize,
+  uploadStudyResourceFile,
+  removeStudyResourceFile,
+} from '../utils/resourceStorage'
+import {
   FileText,
   Plus,
   ExternalLink,
@@ -12,6 +18,8 @@ import {
   ShieldCheck,
   X,
   Loader2,
+  UploadCloud,
+  Link2,
 } from 'lucide-react'
 
 const RESOURCE_TAGS = ['Đề thi các năm', 'Slide bài giảng', 'Note tóm tắt', 'Bài tập mẫu', 'Tài liệu']
@@ -36,6 +44,8 @@ export default function GroupResourcesTab({
   const [submitting, setSubmitting] = useState(false)
   const [votingId, setVotingId] = useState(null)
   const [formError, setFormError] = useState('')
+  const [uploadMode, setUploadMode] = useState('link') // 'link' | 'file'
+  const [selectedFile, setSelectedFile] = useState(null)
 
   const [resourceForm, setResourceForm] = useState({
     title: '',
@@ -58,8 +68,23 @@ export default function GroupResourcesTab({
     setFormError('')
     setSubmitting(true)
 
-    const raw = resourceForm.url.trim()
-    const finalUrl = /^https?:\/\//i.test(raw) ? raw : `https://${raw}`
+    let uploadedMeta = null
+    let finalUrl = ''
+
+    try {
+      if (uploadMode === 'file') {
+        uploadedMeta = await uploadStudyResourceFile(selectedFile, userId)
+        finalUrl = uploadedMeta.url
+      } else {
+        const raw = resourceForm.url.trim()
+        if (!raw) throw new Error('Vui lòng nhập đường dẫn tài liệu.')
+        finalUrl = /^https?:\/\//i.test(raw) ? raw : `https://${raw}`
+      }
+    } catch (err) {
+      setSubmitting(false)
+      setFormError(err.message || 'Không thể tải tài liệu lên.')
+      return
+    }
 
     // Tài liệu của nhóm mặc định is_public = false (nội bộ), chỉ public khi đạt >= 60% đồng ý
     const { data: created, error } = await supabase
@@ -74,12 +99,23 @@ export default function GroupResourcesTab({
           tag: resourceForm.tag,
           semester: resourceForm.semester.trim() || 'HK1 2026-2027',
           is_public: false,
+          ...(uploadedMeta
+            ? {
+                storage_path: uploadedMeta.storage_path,
+                file_name: uploadedMeta.file_name,
+                file_size: uploadedMeta.file_size,
+                mime_type: uploadedMeta.mime_type,
+              }
+            : {}),
         },
       ])
       .select()
       .single()
 
     if (error || !created) {
+      if (uploadedMeta?.storage_path) {
+        await removeStudyResourceFile(uploadedMeta.storage_path)
+      }
       setSubmitting(false)
       setFormError('Không thể thêm tài liệu: ' + (error?.message || 'Lỗi không xác định'))
       return
@@ -99,6 +135,8 @@ export default function GroupResourcesTab({
     }
 
     setSubmitting(false)
+    setSelectedFile(null)
+    setUploadMode('link')
     setResourceForm({
       title: '',
       url: '',
@@ -150,9 +188,16 @@ export default function GroupResourcesTab({
     }
   }
 
-  const handleDeleteResource = async (resId) => {
+  const handleDeleteResource = async (resObj) => {
     if (!window.confirm('Bạn muốn xóa tài liệu này khỏi nhóm?')) return
-    await supabase.from('resources').delete().eq('id', resId)
+    const { error } = await supabase.from('resources').delete().eq('id', resObj.id)
+    if (error) {
+      onToast?.('Không thể xóa tài liệu: ' + error.message)
+      return
+    }
+    if (resObj.storage_path) {
+      await removeStudyResourceFile(resObj.storage_path)
+    }
     onToast?.('Đã xóa tài liệu nhóm.')
     await onRefresh?.()
   }
@@ -254,6 +299,11 @@ export default function GroupResourcesTab({
                         <span className="px-2 py-0.5 rounded bg-slate-100 border border-slate-200 text-slate-700 font-medium">
                           {res.tag}
                         </span>
+                        {res.file_size > 0 && (
+                          <span className="px-2 py-0.5 rounded bg-indigo-50 border border-indigo-200 text-indigo-700 font-mono text-[10.5px]">
+                            {formatFileSize(res.file_size)}
+                          </span>
+                        )}
                         <span>{uploader?.full_name || 'Sinh viên'}</span>
                         <span>· {formatShortDate(res.created_at)}</span>
                       </div>
@@ -262,7 +312,7 @@ export default function GroupResourcesTab({
 
                   {res.uploader_id === userId && (
                     <button
-                      onClick={() => handleDeleteResource(res.id)}
+                      onClick={() => handleDeleteResource(res)}
                       title="Xóa tài liệu"
                       className="p-1.5 rounded-lg text-slate-400 hover:text-red-600 hover:bg-red-50 transition cursor-pointer shrink-0"
                     >
@@ -403,19 +453,68 @@ export default function GroupResourcesTab({
                 />
               </div>
 
-              <div>
-                <label className="block text-xs font-semibold text-slate-700 mb-1">
-                  Đường dẫn (Drive / GitHub / Notion)
-                </label>
-                <input
-                  type="text"
-                  required
-                  placeholder="https://drive.google.com/..."
-                  value={resourceForm.url}
-                  onChange={(e) => setResourceForm({ ...resourceForm, url: e.target.value })}
-                  className="w-full px-3 py-2 border border-slate-300 rounded-lg text-sm focus:outline-none focus:border-[#0f6cbf]"
-                />
+              {/* Chọn chế độ: Tải tệp lên hoặc Dán link */}
+              <div className="grid grid-cols-2 gap-1.5 p-1 rounded-xl bg-slate-100 border border-slate-200">
+                <button
+                  type="button"
+                  onClick={() => setUploadMode('file')}
+                  className={`py-1.5 px-2.5 rounded-lg text-xs font-semibold inline-flex items-center justify-center gap-1.5 transition cursor-pointer ${
+                    uploadMode === 'file' ? 'bg-white text-[#0f6cbf] shadow-2xs' : 'text-slate-600 hover:text-slate-900'
+                  }`}
+                >
+                  <UploadCloud className="w-3.5 h-3.5" /> Tải tệp lên
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setUploadMode('link')}
+                  className={`py-1.5 px-2.5 rounded-lg text-xs font-semibold inline-flex items-center justify-center gap-1.5 transition cursor-pointer ${
+                    uploadMode === 'link' ? 'bg-white text-[#0f6cbf] shadow-2xs' : 'text-slate-600 hover:text-slate-900'
+                  }`}
+                >
+                  <Link2 className="w-3.5 h-3.5" /> Dán đường dẫn
+                </button>
               </div>
+
+              {uploadMode === 'file' ? (
+                <div>
+                  <label className="block text-xs font-semibold text-slate-700 mb-1">
+                    Chọn tệp (PDF, DOCX, PPTX, XLSX, ZIP, ảnh · ≤ 15 MB)
+                  </label>
+                  <input
+                    type="file"
+                    required
+                    accept={ACCEPTED_RESOURCE_TYPES}
+                    onChange={(e) => {
+                      const file = e.target.files?.[0] || null
+                      setSelectedFile(file)
+                      if (file && !resourceForm.title.trim()) {
+                        const baseName = file.name.replace(/\.[^.]+$/, '')
+                        setResourceForm((prev) => ({ ...prev, title: baseName }))
+                      }
+                    }}
+                    className="w-full px-3 py-2 border border-dashed border-slate-300 rounded-lg text-xs bg-slate-50 file:mr-3 file:py-1 file:px-2.5 file:rounded-md file:border-0 file:bg-[#eef5fc] file:text-[#0f6cbf] file:font-semibold file:cursor-pointer"
+                  />
+                  {selectedFile && (
+                    <div className="mt-1 text-[11px] text-emerald-700 font-medium">
+                      Đã chọn: {selectedFile.name} ({formatFileSize(selectedFile.size)})
+                    </div>
+                  )}
+                </div>
+              ) : (
+                <div>
+                  <label className="block text-xs font-semibold text-slate-700 mb-1">
+                    Đường dẫn (Drive / GitHub / Notion)
+                  </label>
+                  <input
+                    type="text"
+                    required
+                    placeholder="https://drive.google.com/..."
+                    value={resourceForm.url}
+                    onChange={(e) => setResourceForm({ ...resourceForm, url: e.target.value })}
+                    className="w-full px-3 py-2 border border-slate-300 rounded-lg text-sm focus:outline-none focus:border-[#0f6cbf]"
+                  />
+                </div>
+              )}
 
               <div className="grid grid-cols-2 gap-3">
                 <div>
