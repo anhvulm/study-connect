@@ -159,7 +159,11 @@ export default function GroupAttendanceTab({
 
   const handleDeleteSession = async (sessionObj) => {
     if (!window.confirm(`Xóa buổi điểm danh "${sessionObj.title}" và toàn bộ dữ liệu chấm công buổi này?`)) return
-    await supabase.from('attendance_sessions').delete().eq('id', sessionObj.id)
+    const { error } = await supabase.from('attendance_sessions').delete().eq('id', sessionObj.id)
+    if (error) {
+      onToast?.('Không thể xóa buổi điểm danh: ' + error.message)
+      return
+    }
     onToast?.('Đã xóa buổi điểm danh.')
     await onRefresh?.()
   }
@@ -180,9 +184,11 @@ export default function GroupAttendanceTab({
     )
 
     setSavingCell(null)
-    if (!error) {
-      await onRefresh?.()
+    if (error) {
+      onToast?.('Không thể lưu điểm danh: ' + error.message)
+      return
     }
+    await onRefresh?.()
   }
 
   const handleMarkAllPresent = async () => {
@@ -201,10 +207,12 @@ export default function GroupAttendanceTab({
       .upsert(payload, { onConflict: 'session_id,user_id' })
 
     setSavingCell(null)
-    if (!error) {
-      onToast?.(`Đã chấm Có mặt cho toàn bộ ${studentMembers.length} sinh viên.`)
-      await onRefresh?.()
+    if (error) {
+      onToast?.('Không thể chấm hàng loạt: ' + error.message)
+      return
     }
+    onToast?.(`Đã chấm Có mặt cho toàn bộ ${studentMembers.length} sinh viên.`)
+    await onRefresh?.()
   }
 
   const myStats = statsByUserId[userId]

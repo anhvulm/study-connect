@@ -6,6 +6,7 @@ import {
   getWeekdayLabel,
   getPeriodMeta,
   parseScheduleSlots,
+  rangesOverlap,
   checkScheduleConflicts,
 } from '../utils/scheduleConflict'
 import {
@@ -222,7 +223,7 @@ export default function BusySchedulePanel({
         <div className="mb-4 p-3.5 rounded-xl bg-red-50 border border-red-300 text-xs text-red-800 space-y-1.5">
           <div className="font-bold flex items-center gap-1.5 text-red-900">
             <AlertTriangle className="w-4 h-4 text-red-600 shrink-0" />
-            Phát hiện xung đột giữa lịch nhóm ôn tập và lịch bận cá nhân:
+            Phát hiện xung đột lịch giữa nhóm ôn tập với lịch bận hoặc nhóm khác:
           </div>
           <ul className="space-y-1 pl-5 list-disc">
             {activeConflicts.map(({ group, busyConflicts, groupConflicts }) => (
@@ -282,13 +283,34 @@ export default function BusySchedulePanel({
                   const isEditing =
                     editingCell?.day_of_week === day.value && editingCell?.session_period === period.key
 
-                  // Kiểm tra riêng ô này có trùng giờ thật giữa nhóm và lịch bận không
-                  const hasCellConflict =
+                  // Kiểm tra ô này có trùng giờ giữa nhóm với lịch bận HOẶC giữa 2 nhóm học với nhau không
+                  const hasBusyConflict =
                     Boolean(busy) &&
                     cellGroups.some(({ group }) => {
                       const res = checkScheduleConflicts(group, [busy], [], group.id)
                       return res.busyConflicts.length > 0
                     })
+                  const hasGroupOverlap = cellGroups.some((itemA, i) =>
+                    cellGroups.slice(i + 1).some((itemB) => {
+                      if (itemA.group.id === itemB.group.id) return false
+                      if (itemA.slot.day_of_week !== itemB.slot.day_of_week) return false
+                      if (
+                        itemA.slot.startMin != null &&
+                        itemA.slot.endMin != null &&
+                        itemB.slot.startMin != null &&
+                        itemB.slot.endMin != null
+                      ) {
+                        return rangesOverlap(
+                          itemA.slot.startMin,
+                          itemA.slot.endMin,
+                          itemB.slot.startMin,
+                          itemB.slot.endMin
+                        )
+                      }
+                      return false
+                    })
+                  )
+                  const hasCellConflict = hasBusyConflict || hasGroupOverlap
 
                   return (
                     <td

@@ -122,7 +122,13 @@ export default function GroupRoom({
   // Form gửi tin nhắn thảo luận
   const [newMessage, setNewMessage] = useState('')
   const [sendingMsg, setSendingMsg] = useState(false)
+  const [realtimeStatus, setRealtimeStatus] = useState('connecting') // 'connecting' | 'live' | 'error'
   const messagesEndRef = useRef(null)
+  const profilesMapRef = useRef({})
+
+  useEffect(() => {
+    profilesMapRef.current = profilesMap
+  }, [profilesMap])
 
   // Modal chỉnh sửa lịch / link họp (Mentor / Trưởng nhóm)
   const [showEditModal, setShowEditModal] = useState(false)
@@ -135,7 +141,16 @@ export default function GroupRoom({
   const [savingEdit, setSavingEdit] = useState(false)
   const [formError, setFormError] = useState('')
 
-  const isLeader = groupData.creator_id === userId
+  // Tách rõ người tạo nhóm (có quyền Giải tán) và Mentor được mời hỗ trợ (có quyền Quản trị lịch/điểm danh/kỷ luật)
+  const isCreator = groupData.creator_id === userId
+  const isGroupMentor = useMemo(
+    () =>
+      members.some(
+        (m) => m.user_id === userId && m.role === 'mentor' && (m.status || 'ACCEPTED') === 'ACCEPTED'
+      ),
+    [members, userId]
+  )
+  const canManageGroup = isCreator || isGroupMentor
 
   const showToastMsg = (msg) => {
     setToast(msg)
@@ -160,7 +175,6 @@ export default function GroupRoom({
 
     const [
       { data: freshGroup },
-      { data: profilesData },
       { data: membersData },
       { data: optionsData },
       { data: messagesData },
@@ -168,9 +182,6 @@ export default function GroupRoom({
       { data: sessionsData },
     ] = await Promise.all([
       supabase.from('study_groups').select('*').eq('id', group.id).single(),
-      supabase
-        .from('profiles')
-        .select('id, full_name, cohort, is_senior, major, mssv, class_name, support_course_code'),
       supabase.from('group_members').select('*').eq('group_id', group.id).order('joined_at', { ascending: true }),
       supabase.from('schedule_options').select('*').eq('group_id', group.id).order('created_at', { ascending: true }),
       supabase.from('group_messages').select('*').eq('group_id', group.id).order('created_at', { ascending: true }),
@@ -183,11 +194,36 @@ export default function GroupRoom({
         .order('created_at', { ascending: false }),
     ])
 
-    const optionIds = (optionsData || []).map((o) => o.id)
-    const resourceIds = (resourcesData || []).map((r) => r.id)
-    const sessionIds = (sessionsData || []).map((s) => s.id)
+    const safeMembers = membersData || []
+    const safeOptions = optionsData || []
+    const safeMessages = messagesData || []
+    const safeResources = resourcesData || []
+    const safeSessions = sessionsData || []
 
-    const [votesRes, resVotesRes, recordsRes] = await Promise.all([
+    const optionIds = safeOptions.map((o) => o.id)
+    const resourceIds = safeResources.map((r) => r.id)
+    const sessionIds = safeSessions.map((s) => s.id)
+
+    const neededUserIds = Array.from(
+      new Set(
+        [
+          userId,
+          freshGroup?.creator_id || group.creator_id,
+          ...safeMembers.map((m) => m.user_id),
+          ...safeOptions.map((o) => o.created_by),
+          ...safeMessages.map((m) => m.user_id),
+          ...safeResources.map((r) => r.uploader_id),
+        ].filter(Boolean)
+      )
+    )
+
+    const [profilesRes, votesRes, resVotesRes, recordsRes] = await Promise.all([
+      neededUserIds.length > 0
+        ? supabase
+            .from('profiles')
+            .select('id, full_name, cohort, is_senior, major, mssv, class_name, support_course_code')
+            .in('id', neededUserIds)
+        : Promise.resolve({ data: [] }),
       optionIds.length > 0
         ? supabase.from('schedule_votes').select('*').in('option_id', optionIds)
         : Promise.resolve({ data: [] }),
@@ -200,27 +236,21 @@ export default function GroupRoom({
     ])
 
     const map = {}
-    ;(profilesData || []).forEach((p) => {
+    ;(profilesRes.data || []).forEach((p) => {
       map[p.id] = p
     })
 
     if (freshGroup) {
       setGroupData(freshGroup)
-      setEditForm({
-        schedule_text: freshGroup.schedule_text || '',
-        meeting_link: freshGroup.meeting_link || '',
-        format: freshGroup.format || 'Online',
-        description: freshGroup.description || '',
-      })
     }
     setProfilesMap(map)
-    setMembers(membersData || [])
-    setOptions(optionsData || [])
+    setMembers(safeMembers)
+    setOptions(safeOptions)
     setVotes(votesRes.data || [])
-    setMessages(messagesData || [])
-    setResources(resourcesData || [])
+    setMessages(safeMessages)
+    setResources(safeResources)
     setResourceVotes(resVotesRes.data || [])
-    setAttendanceSessions(sessionsData || [])
+    setAttendanceSessions(safeSessions)
     setAttendanceRecords(recordsRes.data || [])
     setLoading(false)
   }
@@ -229,14 +259,59 @@ export default function GroupRoom({
     fetchRoomData(false)
   }, [group.id])
 
-  // Tự động làm mới nhẹ mỗi 5 giây khi đang ở tab Thảo luận
+  // Lắng nghe tin nhắn Realtime qua Supabase (thay thế hoàn toàn polling 5 giây)
   useEffect(() => {
-    if (activeTab !== 'chat') return
-    const timer = setInterval(() => {
-      fetchRoomData(true)
-    }, 5000)
-    return () => clearInterval(timer)
-  }, [activeTab, group.id])
+    setRealtimeStatus('connecting')
+    const channel = supabase
+      .channel(`group-chat-${group.id}`)
+      .on(
+        'postgres_changes',
+        {
+          event: 'INSERT',
+          schema: 'public',
+          table: 'group_messages',
+          filter: `group_id=eq.${group.id}`,
+        },
+        async (payload) => {
+          const incoming = payload.new
+          if (!incoming?.id) return
+          setMessages((prev) => (prev.some((m) => m.id === incoming.id) ? prev : [...prev, incoming]))
+
+          if (incoming.user_id && !profilesMapRef.current[incoming.user_id]) {
+            const { data: senderProfile } = await supabase
+              .from('profiles')
+              .select('id, full_name, cohort, is_senior, major, mssv, class_name, support_course_code')
+              .eq('id', incoming.user_id)
+              .single()
+            if (senderProfile) {
+              setProfilesMap((prev) => ({ ...prev, [senderProfile.id]: senderProfile }))
+            }
+          }
+        }
+      )
+      .on(
+        'postgres_changes',
+        {
+          event: 'DELETE',
+          schema: 'public',
+          table: 'group_messages',
+          filter: `group_id=eq.${group.id}`,
+        },
+        (payload) => {
+          const removedId = payload.old?.id
+          if (!removedId) return
+          setMessages((prev) => prev.filter((m) => m.id !== removedId))
+        }
+      )
+      .subscribe((status) => {
+        if (status === 'SUBSCRIBED') setRealtimeStatus('live')
+        else if (status === 'CHANNEL_ERROR' || status === 'TIMED_OUT') setRealtimeStatus('error')
+      })
+
+    return () => {
+      supabase.removeChannel(channel)
+    }
+  }, [group.id])
 
   // Cuộn xuống cuối khi có tin nhắn mới ở tab Thảo luận
   useEffect(() => {
@@ -292,12 +367,19 @@ export default function GroupRoom({
       .select()
       .single()
 
-    if (!error && createdOpt) {
-      await supabase.from('schedule_votes').insert([{ option_id: createdOpt.id, user_id: userId }])
-      setNewSlot('')
-      showToastMsg('Đã thêm khung giờ đề xuất vào danh sách bình chọn.')
-      await fetchRoomData(true)
+    if (error || !createdOpt) {
+      showToastMsg('Không thể thêm phương án lịch: ' + (error?.message || 'Lỗi không xác định'))
+      setSubmittingSlot(false)
+      return
     }
+    const { error: voteErr } = await supabase.from('schedule_votes').insert([{ option_id: createdOpt.id, user_id: userId }])
+    if (voteErr) {
+      showToastMsg('Đã thêm phương án nhưng chưa tự bỏ phiếu: ' + voteErr.message)
+    } else {
+      showToastMsg('Đã thêm khung giờ đề xuất vào danh sách bình chọn.')
+    }
+    setNewSlot('')
+    await fetchRoomData(true)
     setSubmittingSlot(false)
   }
 
@@ -315,15 +397,27 @@ export default function GroupRoom({
         )
         if (!ok) return
       }
-      await supabase.from('schedule_votes').insert([{ option_id: opt.id, user_id: userId }])
+      const { error } = await supabase.from('schedule_votes').insert([{ option_id: opt.id, user_id: userId }])
+      if (error) {
+        showToastMsg('Không thể bình chọn khung giờ: ' + error.message)
+        return
+      }
     } else {
-      await supabase.from('schedule_votes').delete().eq('option_id', opt.id).eq('user_id', userId)
+      const { error } = await supabase.from('schedule_votes').delete().eq('option_id', opt.id).eq('user_id', userId)
+      if (error) {
+        showToastMsg('Không thể hủy bình chọn: ' + error.message)
+        return
+      }
     }
     await fetchRoomData(true)
   }
 
   const handleDeleteSlot = async (optionId) => {
-    await supabase.from('schedule_options').delete().eq('id', optionId)
+    const { error } = await supabase.from('schedule_options').delete().eq('id', optionId)
+    if (error) {
+      showToastMsg('Không thể xóa phương án: ' + error.message)
+      return
+    }
     await fetchRoomData(true)
   }
 
@@ -347,7 +441,11 @@ export default function GroupRoom({
       .select()
       .single()
 
-    if (!error && updated) {
+    if (error) {
+      showToastMsg('Không thể chốt lịch: ' + error.message)
+      return
+    }
+    if (updated) {
       setGroupData(updated)
       onGroupUpdated?.(updated)
       showToastMsg(`Đã chốt lịch chính thức: ${timeSlot}`)
@@ -403,25 +501,35 @@ export default function GroupRoom({
     if (!clean || sendingMsg) return
     setSendingMsg(true)
 
-    const { error } = await supabase.from('group_messages').insert([
-      { group_id: groupData.id, user_id: userId, content: clean },
-    ])
+    const { data: inserted, error } = await supabase
+      .from('group_messages')
+      .insert([{ group_id: groupData.id, user_id: userId, content: clean }])
+      .select()
+      .single()
 
     setSendingMsg(false)
-    if (!error) {
-      setNewMessage('')
-      await fetchRoomData(true)
+    if (error) {
+      showToastMsg('Không thể gửi tin nhắn: ' + error.message)
+      return
+    }
+    setNewMessage('')
+    if (inserted?.id) {
+      setMessages((prev) => (prev.some((m) => m.id === inserted.id) ? prev : [...prev, inserted]))
     }
   }
 
   const handleDeleteMessage = async (msgId) => {
-    await supabase.from('group_messages').delete().eq('id', msgId)
-    await fetchRoomData(true)
+    const { error } = await supabase.from('group_messages').delete().eq('id', msgId)
+    if (error) {
+      showToastMsg('Không thể xóa tin nhắn: ' + error.message)
+      return
+    }
+    setMessages((prev) => prev.filter((m) => m.id !== msgId))
   }
 
   // --- 4. QUẢN LÝ THÀNH VIÊN (MỜI RỜI NHÓM KHI VẮNG > 2 BUỔI / RỜI NHÓM / GIẢI TÁN) ---
   const handleKickMember = async (targetUserId, targetName) => {
-    if (!isLeader || targetUserId === userId) return
+    if (!canManageGroup || targetUserId === userId || targetUserId === groupData.creator_id) return
     const absentCount = absentCountByUser[targetUserId] || 0
     const ok = window.confirm(
       `Xác nhận mời thành viên "${targetName || 'Sinh viên'}" (hiện vắng ${absentCount} buổi) rời khỏi nhóm "${groupData.name}"?`
@@ -445,13 +553,22 @@ export default function GroupRoom({
 
   const handleLeaveGroup = async () => {
     if (!window.confirm('Bạn chắc chắn muốn rời khỏi nhóm ôn tập này?')) return
-    await supabase.from('group_members').delete().eq('group_id', groupData.id).eq('user_id', userId)
+    const { error } = await supabase.from('group_members').delete().eq('group_id', groupData.id).eq('user_id', userId)
+    if (error) {
+      showToastMsg('Không thể rời nhóm: ' + error.message)
+      return
+    }
     onBackToCourse()
   }
 
   const handleDeleteGroup = async () => {
+    if (!isCreator) return
     if (!window.confirm('Xóa nhóm sẽ xóa toàn bộ lịch học, điểm danh, bình chọn và thảo luận. Tiếp tục?')) return
-    await supabase.from('study_groups').delete().eq('id', groupData.id)
+    const { error } = await supabase.from('study_groups').delete().eq('id', groupData.id)
+    if (error) {
+      showToastMsg('Không thể giải tán nhóm: ' + error.message)
+      return
+    }
     onBackToCourse()
   }
 
@@ -536,9 +653,9 @@ export default function GroupRoom({
             <h1 className="text-2xl sm:text-[26px] font-bold text-[#1d2125] tracking-tight leading-snug">
               {groupData.name}
             </h1>
-            {isLeader && (
+            {canManageGroup && (
               <span className="inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full bg-amber-50 border border-amber-300 text-amber-800 text-[11px] font-semibold">
-                <Crown className="w-3 h-3" /> {profile?.is_senior ? 'Mentor phụ trách' : 'Trưởng nhóm'}
+                <Crown className="w-3 h-3" /> {isGroupMentor || profile?.is_senior ? 'Mentor phụ trách' : 'Trưởng nhóm'}
               </span>
             )}
           </div>
@@ -564,17 +681,24 @@ export default function GroupRoom({
           >
             ← Quay lại môn học
           </button>
-          {isLeader ? (
+          {canManageGroup && (
             <button
               onClick={() => {
                 setFormError('')
+                setEditForm({
+                  schedule_text: groupData.schedule_text || '',
+                  meeting_link: groupData.meeting_link || '',
+                  format: groupData.format || 'Online',
+                  description: groupData.description || '',
+                })
                 setShowEditModal(true)
               }}
               className="inline-flex items-center gap-1.5 px-3 py-2 rounded-lg bg-[#0f6cbf] hover:bg-[#0b5aa0] text-white text-xs font-semibold cursor-pointer transition"
             >
               <Edit3 className="w-3.5 h-3.5" /> Chỉnh sửa lịch / link
             </button>
-          ) : (
+          )}
+          {!isCreator && (
             <button
               onClick={handleLeaveGroup}
               className="inline-flex items-center gap-1.5 px-3 py-2 rounded-lg border border-slate-300 bg-white hover:border-red-300 hover:bg-red-50 hover:text-red-700 text-xs font-medium text-slate-600 cursor-pointer transition"
@@ -661,7 +785,7 @@ export default function GroupRoom({
             ) : (
               <div className="text-xs text-slate-500 mt-1">
                 Chưa gắn link phòng họp / địa điểm cụ thể.
-                {isLeader && ' Bấm "Chỉnh sửa lịch / link" để bổ sung.'}
+                {canManageGroup && ' Bấm "Chỉnh sửa lịch / link" để bổ sung.'}
               </div>
             )}
           </div>
@@ -938,7 +1062,7 @@ export default function GroupRoom({
                                 {hasVoted ? 'Đã chọn rảnh' : 'Tôi rảnh giờ này'}
                               </button>
 
-                              {isLeader && !isOfficial && (
+                              {canManageGroup && !isOfficial && (
                                 <button
                                   onClick={() => handleFinalizeSchedule(opt.time_slot)}
                                   className="px-3 py-1.5 rounded-lg bg-emerald-600 hover:bg-emerald-700 text-white text-[11.5px] font-semibold transition cursor-pointer"
@@ -947,7 +1071,7 @@ export default function GroupRoom({
                                 </button>
                               )}
 
-                              {opt.created_by === userId && (
+                              {(opt.created_by === userId || canManageGroup) && (
                                 <button
                                   onClick={() => handleDeleteSlot(opt.id)}
                                   title="Xóa phương án này"
@@ -972,7 +1096,7 @@ export default function GroupRoom({
                 groupId={groupData.id}
                 creatorId={groupData.creator_id}
                 userId={userId}
-                isLeader={isLeader}
+                isLeader={canManageGroup}
                 members={members}
                 profilesMap={profilesMap}
                 sessions={attendanceSessions}
@@ -986,9 +1110,40 @@ export default function GroupRoom({
             {/* ==================== TAB 3: THẢO LUẬN NHÓM ==================== */}
             {activeTab === 'chat' && (
               <div className="rounded-xl border border-[#dce3ea] bg-white overflow-hidden flex flex-col h-[520px] animate-fade-in">
-                <div className="px-4 py-3 border-b border-slate-200 bg-slate-50/70 flex items-center justify-between">
-                  <div className="text-xs text-slate-600">
-                    Trao đổi bài tập, chia phần ôn thi và đặt câu hỏi cho Mentor trong nhóm.
+                <div className="px-4 py-3 border-b border-slate-200 bg-slate-50/70 flex items-center justify-between gap-2">
+                  <div className="text-xs text-slate-600 flex flex-wrap items-center gap-2">
+                    <span>Trao đổi bài tập, chia phần ôn thi và đặt câu hỏi cho Mentor trong nhóm.</span>
+                    <span
+                      title={
+                        realtimeStatus === 'live'
+                          ? 'Đang kết nối Supabase Realtime'
+                          : realtimeStatus === 'error'
+                          ? 'Không kết nối được Realtime — hãy dùng nút Làm mới'
+                          : 'Đang kết nối...'
+                      }
+                      className={`inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[10.5px] font-semibold border ${
+                        realtimeStatus === 'live'
+                          ? 'bg-emerald-50 border-emerald-200 text-emerald-700'
+                          : realtimeStatus === 'error'
+                          ? 'bg-amber-50 border-amber-200 text-amber-700'
+                          : 'bg-slate-100 border-slate-200 text-slate-500'
+                      }`}
+                    >
+                      <span
+                        className={`w-1.5 h-1.5 rounded-full ${
+                          realtimeStatus === 'live'
+                            ? 'bg-emerald-500'
+                            : realtimeStatus === 'error'
+                            ? 'bg-amber-500'
+                            : 'bg-slate-400 animate-pulse'
+                        }`}
+                      />
+                      {realtimeStatus === 'live'
+                        ? 'Trực tiếp'
+                        : realtimeStatus === 'error'
+                        ? 'Ngoại tuyến'
+                        : 'Đang kết nối'}
+                    </span>
                   </div>
                   <button
                     onClick={() => fetchRoomData(true)}
@@ -1054,7 +1209,7 @@ export default function GroupRoom({
                             </div>
 
                             <div className="flex items-center gap-1.5">
-                              {isMe && (
+                              {(isMe || canManageGroup) && (
                                 <button
                                   onClick={() => handleDeleteMessage(msg.id)}
                                   title="Xóa tin nhắn"
@@ -1213,7 +1368,7 @@ export default function GroupRoom({
                             <span className="inline-flex items-center gap-0.5 px-1.5 py-0.5 rounded bg-red-100 border border-red-300 text-red-700 text-[10px] font-bold">
                               <AlertTriangle className="w-2.5 h-2.5" /> Vắng {absents}
                             </span>
-                            {isLeader && (
+                            {canManageGroup && (
                               <button
                                 onClick={() => handleKickMember(m.user_id, mp?.full_name)}
                                 title="Mời rời nhóm (vắng > 2 buổi)"
@@ -1252,7 +1407,7 @@ export default function GroupRoom({
                   <li>• Tài liệu nhóm tự động Public khi ≥ 60% thành viên đồng ý.</li>
                 </ul>
 
-                {isLeader && (
+                {isCreator && (
                   <div className="pt-3 border-t border-slate-100 flex items-center justify-between">
                     <span className="text-[11px] text-slate-400">Quyền quản lý nhóm</span>
                     <button

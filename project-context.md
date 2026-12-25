@@ -18,7 +18,7 @@ Tài liệu ngữ cảnh kỹ thuật và nghiệp vụ dùng để bàn giao ch
 - `src/components/CoursePattern.jsx`: Ảnh bìa SVG tự sinh cho từng thẻ môn học.
 - `src/components/CourseDetail.jsx`: Trang chi tiết môn (5 tab: `Khóa học`, `Góc Khóa trên`, `Nhóm ôn tập`, `Kho tài liệu`, `Thành viên`), hiển thị 3 giảng viên phụ trách (cho phép SV chọn GV lớp mình học), đề cương 5 chương, ràng buộc đăng ký môn trước khi vào/tạo nhóm và cảnh báo trùng lịch.
 - `src/components/BusySchedulePanel.jsx`: Lưới lịch bận cá nhân 3 buổi (Sáng/Chiều/Tối) x 7 ngày (T2–CN) trên `Trang tổng quan`, có sửa giờ/phòng học chi tiết và tô đỏ ô bị trùng giờ với nhóm đang học.
-- `src/components/GroupRoom.jsx`: Phòng học nhóm (4 tab: `Lịch học / Poll`, `Điểm danh`, `Thảo luận`, `Tài liệu`), cảnh báo trùng lịch ngay trên banner và từng khung giờ Poll, cột thành viên tách Mentor khỏi sức chứa.
+- `src/components/GroupRoom.jsx`: Phòng học nhóm (4 tab: `Lịch học / Poll`, `Điểm danh`, `Thảo luận`, `Tài liệu`), cảnh báo trùng lịch ngay trên banner và từng khung giờ Poll, chat **Supabase Realtime** (thay thế polling 5s), tách quyền **Người tạo nhóm** (giải tán nhóm) và **Mentor hỗ trợ** (sửa lịch/link, chốt lịch, điểm danh, mời rời nhóm), cột thành viên tách Mentor khỏi sức chứa.
 - `src/components/GroupAttendanceTab.jsx`: Tạo buổi điểm danh, chấm `PRESENT / ABSENT / EXCUSED`, chấm nhanh cả lớp, cảnh báo đỏ và nút mời rời nhóm cho thành viên vắng quá 2 buổi.
 - `src/components/GroupResourcesTab.jsx`: Kho tài liệu nội bộ nhóm và cơ chế bình chọn duyệt Public đạt ngưỡng >= 60%.
 
@@ -52,6 +52,12 @@ Tài liệu ngữ cảnh kỹ thuật và nghiệp vụ dùng để bàn giao ch
 - **Tài khoản Demo (Cách B):** Tạm giữ 20 tài khoản demo 6 số (`240101`–`270215`, mật khẩu `Study@123`) được phép đăng nhập song song với chuẩn 10 số mới; sẽ tham vấn thêm 2 đồng đội trước khi quyết định có chuyển đổi toàn bộ sang 8 số/10 số hay không.
 - **Loại bỏ placeholder:** Đã xóa hoàn toàn khối `AI Study Advisor (Giai đoạn 2)` khỏi `CourseDetail.jsx` để mọi thành phần trên web đều là tính năng hoạt động thật.
 - **Tên ngành CNTT:** Chủ động bỏ cụm "(Chương trình tăng cường tiếng Anh)" cho gọn và chuẩn hóa.
+- **Bảo mật & Toàn vẹn P0 (`20261225_p0_security_rls_realtime.sql`):**
+  - Đã siết RLS toàn bộ bảng nội bộ nhóm (`group_messages`, `schedule_options`, `schedule_votes`, `attendance_*`, `resource_public_votes`, tài liệu `is_public = false`) và `user_busy_schedules` (chỉ chính chủ đọc).
+  - Đã khóa ở tầng DB qua triggers/CHECK: `max_members` trong `[2, 80]`, chặn hủy môn khi còn trong nhóm, bắt buộc `course_enrollments` trước khi tạo/vào nhóm, khóa `mssv`/`is_senior`/`status` khi `UPDATE profiles`, và tự động bật `is_public` (>= 60%) khi thành viên nhóm thay đổi (không tự gỡ Public khi nhóm đông thêm).
+  - Đã tắt nút SV tự thêm môn học ở FE và xóa policy `INSERT` trên `courses`.
+  - Đã mở quyền quản trị nhóm (lịch, điểm danh, mời rời nhóm) cho cả `creator_id` lẫn thành viên `role = 'mentor'`; quyền Giải tán nhóm chỉ thuộc `creator_id`.
+  - Đã bật Supabase Realtime cho `group_messages` và thay polling 5s bằng WebSocket Realtime.
 
 ## 5. Quy ước làm việc khi tiếp quản
 - Nếu yêu cầu mới thiếu dữ kiện quan trọng hoặc có điểm chưa rõ, cần hỏi trực tiếp để chốt trước khi sửa code/SQL.

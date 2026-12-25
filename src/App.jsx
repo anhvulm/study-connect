@@ -6,10 +6,9 @@ import CoursePattern from './components/CoursePattern'
 import CourseDetail from './components/CourseDetail'
 import GroupRoom from './components/GroupRoom'
 import BusySchedulePanel from './components/BusySchedulePanel'
-import { checkScheduleConflicts } from './utils/scheduleConflict'
+import { checkScheduleConflicts, parseScheduleSlots } from './utils/scheduleConflict'
 import {
   Search,
-  Plus,
   ArrowRight,
   X,
   Calendar,
@@ -19,7 +18,6 @@ import {
   ChevronUp,
   Clock,
   CheckCircle2,
-  BookOpen,
   Award,
   FileText,
   HelpCircle,
@@ -41,20 +39,6 @@ const DEPARTMENTS_ORDER = [
   'Sinh học',
   'Thỉnh giảng PLĐC',
 ]
-
-function extractWeekdays(scheduleText) {
-  if (!scheduleText) return []
-  const text = scheduleText.toLowerCase()
-  const days = []
-  if (/(thứ\s*2|\bt2\b)/i.test(text)) days.push(1)
-  if (/(thứ\s*3|\bt3\b)/i.test(text)) days.push(2)
-  if (/(thứ\s*4|\bt4\b)/i.test(text)) days.push(3)
-  if (/(thứ\s*5|\bt5\b)/i.test(text)) days.push(4)
-  if (/(thứ\s*6|\bt6\b)/i.test(text)) days.push(5)
-  if (/(thứ\s*7|\bt7\b)/i.test(text)) days.push(6)
-  if (/(chủ\s*nhật|\bcn\b)/i.test(text)) days.push(0)
-  return days
-}
 
 // Khung xương tải toàn trang (giữ thanh xanh + khung trắng nên không bị giật bố cục)
 function AppShellSkeleton() {
@@ -150,17 +134,6 @@ export default function App() {
   })
   const [timelineSearch, setTimelineSearch] = useState('')
 
-  // Hộp thoại thêm môn học
-  const [showAddCourse, setShowAddCourse] = useState(false)
-  const [newCourse, setNewCourse] = useState({
-    code: '',
-    name: '',
-    department: 'CNTT',
-    description: '',
-    credits: 4,
-  })
-  const [courseError, setCourseError] = useState('')
-
   const showToast = (text, type = 'success') => {
     setToast({ text, type })
   }
@@ -190,7 +163,6 @@ export default function App() {
   useEffect(() => {
     const onKeyDown = (e) => {
       if (e.key === 'Escape') {
-        setShowAddCourse(false)
         setDrawerOpen(false)
         setShowHelpTip(false)
       }
@@ -229,6 +201,7 @@ export default function App() {
       supabase
         .from('resources')
         .select('id, title, tag, course_id, is_public, created_at')
+        .eq('is_public', true)
         .order('created_at', { ascending: false }),
     ])
 
@@ -287,30 +260,6 @@ export default function App() {
     setSelectedGroup(null)
     if (session?.user) fetchAllData(session.user.id, true)
     window.scrollTo({ top: 0, behavior: 'smooth' })
-  }
-
-  const handleAddCourse = async (e) => {
-    e.preventDefault()
-    setCourseError('')
-    const { error } = await supabase.from('courses').insert([
-      {
-        code: newCourse.code.trim().toUpperCase(),
-        name: newCourse.name.trim(),
-        department: newCourse.department,
-        description: newCourse.description.trim(),
-        credits: Number(newCourse.credits) || 4,
-      },
-    ])
-
-    if (error) {
-      setCourseError('Không thể thêm môn (có thể mã môn đã tồn tại).')
-      return
-    }
-
-    setNewCourse({ code: '', name: '', department: 'CNTT', description: '', credits: 4 })
-    setShowAddCourse(false)
-    showToast('Đã thêm học phần mới vào danh sách.')
-    fetchAllData(session.user.id, true)
   }
 
   const handleLogout = async () => {
@@ -613,6 +562,7 @@ export default function App() {
                 busySchedules={busySchedules}
                 allMyGroups={myGroups}
                 onToggleEnroll={() => handleToggleEnroll(selectedCourse)}
+                onDataChanged={() => fetchAllData(session.user.id, true)}
                 onBack={() => {
                   setSelectedCourse(null)
                   fetchAllData(session.user.id, true)
@@ -1002,7 +952,12 @@ export default function App() {
                                 </button>
                                 {conflict.hasConflict && (
                                   <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full bg-red-100 border border-red-300 text-red-700 text-[10.5px] font-bold">
-                                    <AlertTriangle className="w-3 h-3" /> Trùng lịch bận
+                                    <AlertTriangle className="w-3 h-3" />{' '}
+                                    {conflict.busyConflicts.length > 0 && conflict.groupConflicts.length > 0
+                                      ? 'Trùng lịch bận & nhóm'
+                                      : conflict.busyConflicts.length > 0
+                                      ? 'Trùng lịch bận'
+                                      : 'Trùng lịch nhóm'}
                                   </span>
                                 )}
                               </div>
@@ -1079,8 +1034,9 @@ export default function App() {
                       year === today.getFullYear()
 
                     const jsWeekday = dayNum ? new Date(year, month, dayNum).getDay() : null
+                    const scWeekday = jsWeekday === null ? null : jsWeekday === 0 ? 8 : jsWeekday
                     const dayGroups = dayNum
-                      ? myGroups.filter((g) => extractWeekdays(g.schedule_text).includes(jsWeekday))
+                      ? myGroups.filter((g) => parseScheduleSlots(g).some((slot) => slot.day_of_week === scWeekday))
                       : []
 
                     return (
@@ -1118,6 +1074,17 @@ export default function App() {
                                   • {g.name}
                                 </button>
                               ))}
+                              {dayGroups.length > 2 && (
+                                <div
+                                  className="px-1.5 text-[10.5px] font-semibold text-slate-500"
+                                  title={dayGroups
+                                    .slice(2)
+                                    .map((g) => `${g.name} (${g.schedule_text})`)
+                                    .join('\n')}
+                                >
+                                  +{dayGroups.length - 2} nhóm khác
+                                </div>
+                              )}
                             </div>
                           </>
                         )}
@@ -1138,13 +1105,6 @@ export default function App() {
                     <strong className="text-emerald-700">{myGroups.length}</strong> nhóm ôn tập
                   </p>
                 </div>
-                <button
-                  onClick={() => setShowAddCourse(true)}
-                  className="inline-flex items-center justify-center gap-1.5 px-3.5 py-2 rounded-lg bg-[#0f6cbf] hover:bg-[#0b5aa0] text-white text-sm font-medium transition cursor-pointer shrink-0 self-start sm:self-center"
-                >
-                  <Plus className="w-4 h-4" />
-                  <span>Thêm môn học</span>
-                </button>
               </div>
 
               {/* Thanh lọc nhanh theo 6 Đơn vị / Khoa */}
@@ -1483,113 +1443,6 @@ export default function App() {
             </li>
             <li>• Khai báo <strong>Lịch bận cá nhân</strong> ở Trang tổng quan để hệ thống tự động cảnh báo trùng giờ khi chọn nhóm.</li>
           </ul>
-        </div>
-      )}
-
-      {/* HỘP THOẠI THÊM MÔN HỌC */}
-      {showAddCourse && (
-        <div
-          onClick={() => setShowAddCourse(false)}
-          className="fixed inset-0 bg-slate-900/45 backdrop-blur-[2px] flex items-center justify-center p-4 z-50"
-        >
-          <div
-            onClick={(e) => e.stopPropagation()}
-            className="bg-white border border-slate-200 rounded-2xl shadow-2xl w-full max-w-md p-6 animate-fade-in"
-          >
-            <div className="flex items-center justify-between pb-3 mb-4 border-b border-slate-200">
-              <h2 className="text-base font-bold text-slate-900">Thêm môn học mới</h2>
-              <button onClick={() => setShowAddCourse(false)} className="text-slate-400 hover:text-slate-700 cursor-pointer">
-                <X className="w-5 h-5" />
-              </button>
-            </div>
-
-            {courseError && (
-              <div className="mb-3 p-2.5 rounded-lg bg-red-50 border border-red-200 text-red-700 text-xs">
-                {courseError}
-              </div>
-            )}
-
-            <form onSubmit={handleAddCourse} className="space-y-3.5">
-              <div className="grid grid-cols-3 gap-3">
-                <div className="col-span-2">
-                  <label className="block text-xs font-semibold text-slate-700 mb-1">Mã môn</label>
-                  <input
-                    type="text"
-                    required
-                    placeholder="VD: CSC10002"
-                    value={newCourse.code}
-                    onChange={(e) => setNewCourse({ ...newCourse, code: e.target.value })}
-                    className="w-full px-3 py-2 border border-slate-300 rounded-lg text-sm focus:outline-none focus:border-[#0f6cbf]"
-                  />
-                </div>
-                <div>
-                  <label className="block text-xs font-semibold text-slate-700 mb-1">Tín chỉ</label>
-                  <input
-                    type="number"
-                    min="1"
-                    max="10"
-                    value={newCourse.credits}
-                    onChange={(e) => setNewCourse({ ...newCourse, credits: e.target.value })}
-                    className="w-full px-3 py-2 border border-slate-300 rounded-lg text-sm focus:outline-none focus:border-[#0f6cbf]"
-                  />
-                </div>
-              </div>
-
-              <div>
-                <label className="block text-xs font-semibold text-slate-700 mb-1">Đơn vị / Khoa</label>
-                <select
-                  value={newCourse.department}
-                  onChange={(e) => setNewCourse({ ...newCourse, department: e.target.value })}
-                  className="w-full px-3 py-2 border border-slate-300 rounded-lg text-sm bg-white focus:outline-none focus:border-[#0f6cbf]"
-                >
-                  {DEPARTMENTS_ORDER.map((dept) => (
-                    <option key={dept} value={dept}>
-                      {dept}
-                    </option>
-                  ))}
-                </select>
-              </div>
-
-              <div>
-                <label className="block text-xs font-semibold text-slate-700 mb-1">Tên môn học</label>
-                <input
-                  type="text"
-                  required
-                  placeholder="VD: Kỹ thuật lập trình"
-                  value={newCourse.name}
-                  onChange={(e) => setNewCourse({ ...newCourse, name: e.target.value })}
-                  className="w-full px-3 py-2 border border-slate-300 rounded-lg text-sm focus:outline-none focus:border-[#0f6cbf]"
-                />
-              </div>
-
-              <div>
-                <label className="block text-xs font-semibold text-slate-700 mb-1">Mô tả ngắn</label>
-                <textarea
-                  rows="3"
-                  placeholder="Nội dung chính của môn học..."
-                  value={newCourse.description}
-                  onChange={(e) => setNewCourse({ ...newCourse, description: e.target.value })}
-                  className="w-full px-3 py-2 border border-slate-300 rounded-lg text-sm focus:outline-none focus:border-[#0f6cbf]"
-                />
-              </div>
-
-              <div className="flex justify-end gap-2 pt-3 border-t border-slate-100">
-                <button
-                  type="button"
-                  onClick={() => setShowAddCourse(false)}
-                  className="px-4 py-2 rounded-lg border border-slate-300 text-xs font-semibold text-slate-700 hover:bg-slate-50 cursor-pointer"
-                >
-                  Hủy
-                </button>
-                <button
-                  type="submit"
-                  className="px-4 py-2 rounded-lg bg-[#0f6cbf] hover:bg-[#0b5aa0] text-white text-xs font-semibold cursor-pointer"
-                >
-                  Lưu môn học
-                </button>
-              </div>
-            </form>
-          </div>
         </div>
       )}
     </div>

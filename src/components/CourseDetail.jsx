@@ -99,6 +99,7 @@ export default function CourseDetail({
   busySchedules = [],
   allMyGroups = [],
   onToggleEnroll,
+  onDataChanged,
   onBack,
   onSelectGroup,
 }) {
@@ -205,25 +206,66 @@ export default function CourseDetail({
   }, [])
 
   const fetchCourseData = async () => {
+    // Đợt 1: chỉ lấy dữ liệu thuộc học phần hiện tại
     const [
-      { data: profilesData },
       { data: tipsData },
-      { data: upvotesData },
       { data: groupsData },
-      { data: membersData },
       { data: resourcesData },
       { data: enrollmentsData },
     ] = await Promise.all([
-      supabase
-        .from('profiles')
-        .select('id, full_name, cohort, is_senior, major, mssv, class_name, support_course_code'),
       supabase.from('senior_tips').select('*').eq('course_id', course.id).order('created_at', { ascending: false }),
-      supabase.from('tip_upvotes').select('*'),
       supabase.from('study_groups').select('*').eq('course_id', course.id).order('created_at', { ascending: false }),
-      supabase.from('group_members').select('*'),
-      supabase.from('resources').select('*').eq('course_id', course.id).order('created_at', { ascending: false }),
+      supabase
+        .from('resources')
+        .select('*')
+        .eq('course_id', course.id)
+        .eq('is_public', true)
+        .order('created_at', { ascending: false }),
       supabase.from('course_enrollments').select('*').eq('course_id', course.id),
     ])
+
+    const safeTips = tipsData || []
+    const safeGroups = groupsData || []
+    const safeResources = resourcesData || []
+    const safeEnrollments = enrollmentsData || []
+
+    const tipIds = safeTips.map((t) => t.id)
+    const groupIds = safeGroups.map((g) => g.id)
+
+    // Đợt 2: lọc upvotes và members theo đúng tipIds / groupIds của môn này
+    const [upvotesRes, membersRes] = await Promise.all([
+      tipIds.length > 0
+        ? supabase.from('tip_upvotes').select('*').in('tip_id', tipIds)
+        : Promise.resolve({ data: [] }),
+      groupIds.length > 0
+        ? supabase.from('group_members').select('*').in('group_id', groupIds)
+        : Promise.resolve({ data: [] }),
+    ])
+
+    const safeUpvotes = upvotesRes.data || []
+    const safeMembers = membersRes.data || []
+
+    // Đợt 3: chỉ lấy profile của những người dùng thật sự xuất hiện trong môn
+    const neededUserIds = Array.from(
+      new Set(
+        [
+          userId,
+          ...safeEnrollments.map((e) => e.user_id),
+          ...safeMembers.map((m) => m.user_id),
+          ...safeTips.map((t) => t.author_id),
+          ...safeResources.map((r) => r.uploader_id),
+          ...safeGroups.map((g) => g.creator_id),
+        ].filter(Boolean)
+      )
+    )
+
+    const { data: profilesData } =
+      neededUserIds.length > 0
+        ? await supabase
+            .from('profiles')
+            .select('id, full_name, cohort, is_senior, major, mssv, class_name, support_course_code')
+            .in('id', neededUserIds)
+        : { data: [] }
 
     const map = {}
     ;(profilesData || []).forEach((p) => {
@@ -231,12 +273,12 @@ export default function CourseDetail({
     })
 
     setProfilesMap(map)
-    setTips(tipsData || [])
-    setUpvotes(upvotesData || [])
-    setGroups(groupsData || [])
-    setMembers(membersData || [])
-    setResources((resourcesData || []).filter((r) => r.is_public !== false))
-    setCourseEnrollments(enrollmentsData || [])
+    setTips(safeTips)
+    setUpvotes(safeUpvotes)
+    setGroups(safeGroups)
+    setMembers(safeMembers)
+    setResources(safeResources)
+    setCourseEnrollments(safeEnrollments)
     setLoading(false)
   }
 
@@ -274,10 +316,13 @@ export default function CourseDetail({
       .eq('course_id', course.id)
 
     setSavingLecturer(false)
-    if (!error) {
-      setActionMsg({ type: 'info', text: `Đã cập nhật giảng viên lớp bạn theo học: ${lecturerName}` })
-      fetchCourseData()
+    if (error) {
+      setActionMsg({ type: 'warn', text: 'Không thể cập nhật giảng viên: ' + error.message })
+      return
     }
+    setActionMsg({ type: 'info', text: `Đã cập nhật giảng viên lớp bạn theo học: ${lecturerName}` })
+    await fetchCourseData()
+    onDataChanged?.()
   }
 
   // Đồng bộ nhanh Thứ + giờ bắt đầu/kết thúc vào ô schedule_text trong form Tạo nhóm
@@ -328,23 +373,32 @@ export default function CourseDetail({
 
     setTipForm({ title: '', study_experience: '', future_benefits: '' })
     setShowTipModal(false)
-    fetchCourseData()
+    await fetchCourseData()
+    onDataChanged?.()
   }
 
   const handleToggleUpvote = async (tipId) => {
     const alreadyUpvoted = upvotes.some((u) => u.tip_id === tipId && u.user_id === userId)
-    if (alreadyUpvoted) {
-      await supabase.from('tip_upvotes').delete().eq('tip_id', tipId).eq('user_id', userId)
-    } else {
-      await supabase.from('tip_upvotes').insert([{ tip_id: tipId, user_id: userId }])
+    const { error } = alreadyUpvoted
+      ? await supabase.from('tip_upvotes').delete().eq('tip_id', tipId).eq('user_id', userId)
+      : await supabase.from('tip_upvotes').insert([{ tip_id: tipId, user_id: userId }])
+
+    if (error) {
+      setActionMsg({ type: 'warn', text: 'Không thể cập nhật lượt hữu ích: ' + error.message })
+      return
     }
-    fetchCourseData()
+    await fetchCourseData()
   }
 
   const handleDeleteTip = async (tipId) => {
     if (!window.confirm('Bạn chắc chắn muốn xóa bài chia sẻ này?')) return
-    await supabase.from('senior_tips').delete().eq('id', tipId)
-    fetchCourseData()
+    const { error } = await supabase.from('senior_tips').delete().eq('id', tipId)
+    if (error) {
+      setActionMsg({ type: 'warn', text: 'Không thể xóa bài chia sẻ: ' + error.message })
+      return
+    }
+    await fetchCourseData()
+    onDataChanged?.()
   }
 
   const handleCreateGroup = async (e) => {
@@ -398,7 +452,7 @@ export default function CourseDetail({
       return
     }
 
-    await supabase.from('group_members').insert([
+    const { error: memberError } = await supabase.from('group_members').insert([
       {
         group_id: createdGroup.id,
         user_id: userId,
@@ -408,6 +462,13 @@ export default function CourseDetail({
     ])
 
     setSubmitting(false)
+    if (memberError) {
+      setFormError('Đã tạo nhóm nhưng không thể thêm bạn vào nhóm: ' + memberError.message)
+      await fetchCourseData()
+      onDataChanged?.()
+      return
+    }
+
     setGroupForm({
       name: '',
       description: '',
@@ -422,7 +483,8 @@ export default function CourseDetail({
     })
     setShowGroupModal(false)
     setActionMsg({ type: 'info', text: 'Đã tạo nhóm ôn tập mới thành công!' })
-    fetchCourseData()
+    await fetchCourseData()
+    onDataChanged?.()
   }
 
   const handleJoinGroup = async (group) => {
@@ -465,22 +527,39 @@ export default function CourseDetail({
         status: 'ACCEPTED',
       },
     ])
-    if (!error) {
-      setActionMsg({ type: 'info', text: `Bạn đã tham gia nhóm "${group.name}".` })
-      fetchCourseData()
+    if (error) {
+      setActionMsg({ type: 'warn', text: 'Không thể tham gia nhóm: ' + error.message })
+      await fetchCourseData()
+      onDataChanged?.()
+      return
     }
+    setActionMsg({ type: 'info', text: `Bạn đã tham gia nhóm "${group.name}".` })
+    await fetchCourseData()
+    onDataChanged?.()
   }
 
   const handleLeaveGroup = async (groupId) => {
     if (!window.confirm('Bạn muốn rời khỏi nhóm ôn tập này?')) return
-    await supabase.from('group_members').delete().eq('group_id', groupId).eq('user_id', userId)
-    fetchCourseData()
+    const { error } = await supabase.from('group_members').delete().eq('group_id', groupId).eq('user_id', userId)
+    if (error) {
+      setActionMsg({ type: 'warn', text: 'Không thể rời nhóm: ' + error.message })
+      return
+    }
+    setActionMsg({ type: 'info', text: 'Bạn đã rời khỏi nhóm ôn tập.' })
+    await fetchCourseData()
+    onDataChanged?.()
   }
 
   const handleDeleteGroup = async (groupId) => {
     if (!window.confirm('Xóa nhóm sẽ xóa toàn bộ lịch học, điểm danh và thảo luận của nhóm. Tiếp tục?')) return
-    await supabase.from('study_groups').delete().eq('id', groupId)
-    fetchCourseData()
+    const { error } = await supabase.from('study_groups').delete().eq('id', groupId)
+    if (error) {
+      setActionMsg({ type: 'warn', text: 'Không thể xóa nhóm: ' + error.message })
+      return
+    }
+    setActionMsg({ type: 'info', text: 'Đã xóa nhóm ôn tập.' })
+    await fetchCourseData()
+    onDataChanged?.()
   }
 
   const handleAddResource = async (e) => {
@@ -508,13 +587,19 @@ export default function CourseDetail({
 
     setResourceForm({ title: '', url: '', tag: 'Đề thi các năm', semester: 'HK1 2026-2027' })
     setShowResourceModal(false)
-    fetchCourseData()
+    await fetchCourseData()
+    onDataChanged?.()
   }
 
   const handleDeleteResource = async (resourceId) => {
     if (!window.confirm('Bạn muốn xóa tài liệu này?')) return
-    await supabase.from('resources').delete().eq('id', resourceId)
-    fetchCourseData()
+    const { error } = await supabase.from('resources').delete().eq('id', resourceId)
+    if (error) {
+      setActionMsg({ type: 'warn', text: 'Không thể xóa tài liệu: ' + error.message })
+      return
+    }
+    await fetchCourseData()
+    onDataChanged?.()
   }
 
   // --- DỮ LIỆU ĐÃ LỌC & TỔNG HỢP ---
