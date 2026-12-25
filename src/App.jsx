@@ -1,14 +1,15 @@
-import { useCallback, useEffect, useMemo, useState } from 'react'
+import { lazy, Suspense, useCallback, useEffect, useMemo, useState } from 'react'
 import { matchPath, useLocation, useNavigate } from 'react-router-dom'
 import { supabase } from './supabaseClient'
 import Auth from './components/Auth'
 import Navbar from './components/Navbar'
 import CoursePattern from './components/CoursePattern'
-import CourseDetail from './components/CourseDetail'
-import GroupRoom from './components/GroupRoom'
-import BusySchedulePanel from './components/BusySchedulePanel'
-import ProfilePage from './components/ProfilePage'
 import { checkScheduleConflicts, parseScheduleSlots } from './utils/scheduleConflict'
+
+const CourseDetail = lazy(() => import('./components/CourseDetail'))
+const GroupRoom = lazy(() => import('./components/GroupRoom'))
+const BusySchedulePanel = lazy(() => import('./components/BusySchedulePanel'))
+const ProfilePage = lazy(() => import('./components/ProfilePage'))
 import {
   Search,
   ArrowRight,
@@ -542,8 +543,15 @@ export default function App() {
         showToast(`Đã đăng ký môn ${course.code} — ${course.name}. Bạn có thể tham gia nhóm của môn này!`)
       }
       await fetchAllData(session.user.id, true)
-    } catch {
-      showToast('Không thể cập nhật trạng thái đăng ký môn. Vui lòng thử lại.', 'warn')
+    } catch (err) {
+      console.error('Lỗi cập nhật đăng ký học phần:', err)
+      const detail = err?.message || err?.error_description
+      showToast(
+        detail
+          ? `Không thể cập nhật đăng ký môn: ${detail}`
+          : 'Không thể cập nhật trạng thái đăng ký môn. Vui lòng thử lại.',
+        'warn'
+      )
     } finally {
       setEnrollingId(null)
     }
@@ -724,6 +732,7 @@ export default function App() {
       {/* KHUNG TRẮNG NỔI TRUNG TÂM */}
       <main className="flex-1 w-full max-w-[1260px] mx-auto px-3 sm:px-6 py-5 sm:py-6">
         <div className="bg-white border border-[#d6e4f0] rounded-2xl shadow-[0_2px_16px_rgba(0,68,148,0.06)] px-5 sm:px-9 py-6 sm:py-8 min-h-[80vh]">
+          <Suspense fallback={<ContentSkeleton />}>
           {loadingData && !selectedCourse && !isProfilePage ? (
             <ContentSkeleton />
           ) : isProfilePage ? (
@@ -1573,6 +1582,7 @@ export default function App() {
               )}
             </div>
           )}
+          </Suspense>
         </div>
       </main>
 

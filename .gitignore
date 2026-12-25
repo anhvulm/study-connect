@@ -27,3 +27,6 @@ dist-ssr
 # File dong goi ngu canh tam cho AI (khong day len GitHub)
 repomix-output.*
 pack-*.md
+
+# Tai lieu bai giang tham khao cuc bo (khong dua vao repo nguon)
+Chuong07-PhanMem.pdf
