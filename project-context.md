@@ -79,6 +79,9 @@ Tài liệu ngữ cảnh kỹ thuật và nghiệp vụ dùng để bàn giao ch
 - **Cụm P2.2 (ConfirmModal & Trạng thái tuyển SV của nhóm):**
   - Thêm `src/components/ConfirmModal.jsx` và thay thế toàn bộ 12 `window.confirm` trong `CourseDetail.jsx`, `GroupRoom.jsx`, `GroupAttendanceTab.jsx`, `GroupResourcesTab.jsx`.
   - Kích hoạt `study_groups.status` (`Đang mở` / `Tạm đóng tuyển` / `Đã kết thúc`) đồng bộ từ DB (`20261226_p2_2_group_status_guard.sql`: CHECK constraint + trigger chặn SV mới vào khi nhóm đóng) đến UI (badge, chỉnh trạng thái trong modal sửa nhóm, khóa nút đăng ký và lọc `Còn chỗ`).
+- **Tối ưu DB Advisors (`20261226_db_advisors_optimization.sql`):**
+  - Thu hồi quyền `EXECUTE` khỏi `PUBLIC`/`anon`/`authenticated` cho 6 hàm trigger `SECURITY DEFINER` cũ (`anon_security_definer_function_executable`: `6 → 0`).
+  - Tạo 19 index phủ cho toàn bộ khóa ngoại (`unindexed_foreign_keys`: `19 → 0`).
 
 ## 5. Quy ước làm việc khi tiếp quản
 - Nếu yêu cầu mới thiếu dữ kiện quan trọng hoặc có điểm chưa rõ, cần hỏi trực tiếp để chốt trước khi sửa code/SQL.
