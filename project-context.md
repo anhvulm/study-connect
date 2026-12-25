@@ -82,6 +82,11 @@ Tài liệu ngữ cảnh kỹ thuật và nghiệp vụ dùng để bàn giao ch
 - **Tối ưu DB Advisors (`20261226_db_advisors_optimization.sql`):**
   - Thu hồi quyền `EXECUTE` khỏi `PUBLIC`/`anon`/`authenticated` cho 6 hàm trigger `SECURITY DEFINER` cũ (`anon_security_definer_function_executable`: `6 → 0`).
   - Tạo 19 index phủ cho toàn bộ khóa ngoại (`unindexed_foreign_keys`: `19 → 0`).
+- **Sửa lỗi quyền DML bảng & Hoàn thiện chuẩn nộp dự án (`20261226_fix_table_dml_grants.sql`):**
+  - Cấp quyền DML tối thiểu cho `authenticated` (và `service_role`, không cấp `anon`) trên 6 bảng thiếu `GRANT` do `pg_default_acl` của `postgres` (`course_enrollments`, `user_busy_schedules`, `attendance_sessions`, `attendance_records`, `resource_public_votes`, và `SELECT/UPDATE/DELETE` cho `notifications`), khắc phục triệt để lỗi `403 / 42501`; cập nhật `handleToggleEnroll` hiển thị rõ `err.message`.
+  - Tách code-splitting (`React.lazy` cho `CourseDetail`, `GroupRoom`, `BusySchedulePanel`, `ProfilePage` + vendor chunks trong `vite.config.js`), giảm bundle chính từ `779 kB` xuống **`118 kB`** (`0` cảnh báo Vite).
+  - Bổ sung `src/utils/domainValidation.js` + `src/utils/domainValidation.test.js` nâng bộ unit test lên **17/17 pass** (giá trị biên sức chứa `1, 2, 80, 81`, email HCMUS 10 số, ngưỡng Public 60%, vắng > 2 buổi, dung lượng 15 MB).
+  - Bổ sung `.github/workflows/ci.yml` (CI chạy `oxlint`, `npm test`, `npm run build`), `LICENSE` (MIT), bộ sơ đồ Mermaid (`docs/ARCHITECTURE_AND_DIAGRAMS.md`) và tài liệu vấn đáp + kịch bản demo 5 phút (`docs/DEFENSE_GUIDE.md`).
 
 ## 5. Quy ước làm việc khi tiếp quản
 - Nếu yêu cầu mới thiếu dữ kiện quan trọng hoặc có điểm chưa rõ, cần hỏi trực tiếp để chốt trước khi sửa code/SQL.

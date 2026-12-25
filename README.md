@@ -50,7 +50,18 @@ Nền tảng kết nối học nhóm, quản lý lịch bận, điểm danh chuy
 - `npm test` — chạy bộ unit test (`node --test`)
 - `npm run preview` — xem trước bản production build
 
-## Tài liệu nội bộ
+## Tài liệu kỹ thuật & Báo cáo bảo vệ
 - [project-context.md](project-context.md): Ngữ cảnh kỹ thuật, cấu trúc mã nguồn và quy tắc nghiệp vụ cốt lõi.
 - [docs/schema.md](docs/schema.md): Danh mục bảng, cột, triggers, functions và RLS policies hiện hành trên Supabase.
+- [docs/ARCHITECTURE_AND_DIAGRAMS.md](docs/ARCHITECTURE_AND_DIAGRAMS.md): Bộ sơ đồ kiến trúc, ERD, Use Case, DFD và Sequence Diagram chuẩn KTPM.
+- [docs/DEFENSE_GUIDE.md](docs/DEFENSE_GUIDE.md): Tài liệu trả lời 6 câu hỏi thảo luận, 15 câu hỏi vấn đáp chuyên sâu và kịch bản demo 5 phút.
 - `docs/migrations/`: Lưu toàn bộ SQL migration theo mốc thời gian.
+
+## Kiểm thử tự động & CI/CD
+- **CI (`.github/workflows/ci.yml`):** Tự động chạy `npm ci`, `npm run lint` (`oxlint`), `npm test` (17 unit test gồm kiểm thử giá trị biên sức chứa, email HCMUS, trùng lịch, duyệt Public 60%) và `npm run build` trên mỗi lần push hoặc Pull Request vào `main`.
+- **CD (Vercel):** Tự động biên dịch và triển khai bản production khi nhánh `main` cập nhật.
+
+## Giấy phép & Thư viện mã nguồn mở
+Dự án phát hành theo giấy phép **MIT** (xem [LICENSE](LICENSE)). Các thư viện mã nguồn mở chính được sử dụng đều có giấy phép tương thích:
+- `react`, `react-dom`, `react-router-dom`, `vite`, `tailwindcss`, `@supabase/supabase-js`: **MIT License**
+- `lucide-react`: **ISC License**
