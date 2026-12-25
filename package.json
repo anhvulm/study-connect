@@ -7,6 +7,7 @@
     "dev": "vite",
     "build": "vite build",
     "lint": "oxlint",
+    "test": "node --test src/**/*.test.js",
     "preview": "vite preview",
     "pack": "npx -y repomix --style markdown --remove-empty-lines --output pack-1-core.md --include \"project-context.md,docs/schema.md,package.json,src/App.jsx,src/supabaseClient.js,src/utils/**\" && npx -y repomix --style markdown --remove-empty-lines --output pack-2-ui.md --include \"src/components/**\""
   },

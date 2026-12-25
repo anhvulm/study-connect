@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useRef, useState } from 'react'
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { supabase } from '../supabaseClient'
 import {
   WEEKDAYS,
@@ -177,7 +177,7 @@ export default function GroupRoom({
     return () => window.removeEventListener('keydown', onKeyDown)
   }, [])
 
-  const fetchRoomData = async (silent = false) => {
+  const fetchRoomData = useCallback(async (silent = false) => {
     if (!silent) setLoading(true)
 
     const [
@@ -264,15 +264,17 @@ export default function GroupRoom({
       setCommonAvailability(availRes.data)
     }
     setLoading(false)
-  }
+  }, [group.id, group.creator_id, userId])
 
   useEffect(() => {
-    fetchRoomData(false)
-  }, [group.id])
+    const loadRoom = async () => {
+      await fetchRoomData(true)
+    }
+    void loadRoom()
+  }, [fetchRoomData])
 
   // Lắng nghe tin nhắn Realtime qua Supabase (thay thế hoàn toàn polling 5 giây)
   useEffect(() => {
-    setRealtimeStatus('connecting')
     const channel = supabase
       .channel(`group-chat-${group.id}`)
       .on(

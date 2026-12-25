@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState } from 'react'
+import { useCallback, useEffect, useMemo, useState } from 'react'
 import { matchPath, useLocation, useNavigate } from 'react-router-dom'
 import { supabase } from './supabaseClient'
 import Auth from './components/Auth'
@@ -131,15 +131,16 @@ export default function App() {
   const [showHelpTip, setShowHelpTip] = useState(false)
 
   // Trang tổng quan: Lịch tháng & Mốc thời gian
+  const [today] = useState(() => new Date())
   const [calendarMonth, setCalendarMonth] = useState(() => {
     const now = new Date()
     return new Date(now.getFullYear(), now.getMonth(), 1)
   })
   const [timelineSearch, setTimelineSearch] = useState('')
 
-  const showToast = (text, type = 'success') => {
+  const showToast = useCallback((text, type = 'success') => {
     setToast({ text, type })
-  }
+  }, [])
 
   useEffect(() => {
     if (!toast) return
@@ -178,7 +179,7 @@ export default function App() {
     return () => window.removeEventListener('keydown', onKeyDown)
   }, [])
 
-  const fetchAllData = async (userId, silent = false) => {
+  const fetchAllData = useCallback(async (userId, silent = false) => {
     if (!silent) setLoadingData(true)
 
     const [
@@ -229,25 +230,27 @@ export default function App() {
     setAllResources(resourcesData || [])
     setPersonalNotifications(notifData || [])
     setLoadingData(false)
-  }
+  }, [])
 
   useEffect(() => {
-    if (session?.user) {
-      fetchAllData(session.user.id, false)
+    const uid = session?.user?.id
+    if (!uid) return
+    let cancelled = false
+    const loadSession = async () => {
+      await fetchAllData(uid, true)
+      if (cancelled) return
       try {
-        const saved = localStorage.getItem(`sc_recent_courses_${session.user.id}`)
+        const saved = localStorage.getItem(`sc_recent_courses_${uid}`)
         setRecentCourseIds(saved ? JSON.parse(saved) : [])
       } catch {
         setRecentCourseIds([])
       }
-    } else {
-      setProfile(null)
-      setRecentCourseIds([])
-      setMyEnrollments([])
-      setBusySchedules([])
-      setPersonalNotifications([])
     }
-  }, [session])
+    void loadSession()
+    return () => {
+      cancelled = true
+    }
+  }, [session?.user?.id, fetchAllData])
 
   // Nhận thông báo cá nhân Realtime từ Supabase
   useEffect(() => {
@@ -425,6 +428,12 @@ export default function App() {
   const handleLogout = async () => {
     setRecoveryMode(false)
     await supabase.auth.signOut()
+    setProfile(null)
+    setRecentCourseIds([])
+    setMyEnrollments([])
+    setBusySchedules([])
+    setPersonalNotifications([])
+    setLoadingData(true)
     navigate('/courses', { replace: true })
   }
 
@@ -433,20 +442,22 @@ export default function App() {
   // Bảo vệ URL trực tiếp: nếu URL trỏ tới môn không tồn tại hoặc nhóm chưa tham gia
   useEffect(() => {
     if (!session || loadingData || isResetPage) return
+    let warnText = ''
     if (activeCourseCode && !selectedCourse) {
       navigate('/courses', { replace: true })
-      showToast(`Không tìm thấy học phần "${decodeURIComponent(activeCourseCode)}".`, 'warn')
-      return
-    }
-    if (activeGroupId && selectedCourse) {
+      warnText = `Không tìm thấy học phần "${decodeURIComponent(activeCourseCode)}".`
+    } else if (activeGroupId && selectedCourse) {
       if (!selectedGroup) {
         navigate(`/courses/${encodeURIComponent(selectedCourse.code)}`, { replace: true })
-        showToast('Nhóm ôn tập không tồn tại hoặc đã bị xóa.', 'warn')
+        warnText = 'Nhóm ôn tập không tồn tại hoặc đã bị xóa.'
       } else if (!myGroupIds.has(selectedGroup.id)) {
         navigate(`/courses/${encodeURIComponent(selectedCourse.code)}`, { replace: true })
-        showToast('Bạn cần tham gia nhóm trước khi mở phòng học nhóm.', 'warn')
+        warnText = 'Bạn cần tham gia nhóm trước khi mở phòng học nhóm.'
       }
     }
+    if (!warnText) return
+    const timer = setTimeout(() => showToast(warnText, 'warn'), 0)
+    return () => clearTimeout(timer)
   }, [
     session,
     loadingData,
@@ -457,6 +468,7 @@ export default function App() {
     selectedGroup,
     myGroupIds,
     navigate,
+    showToast,
   ])
   const myGroups = useMemo(() => allGroups.filter((g) => myGroupIds.has(g.id)), [allGroups, myGroupIds])
   const myCourseIds = useMemo(() => new Set(myGroups.map((g) => g.course_id)), [myGroups])
@@ -598,7 +610,6 @@ export default function App() {
   })
 
   // Dựng lịch tháng chuẩn Moodle
-  const today = new Date()
   const year = calendarMonth.getFullYear()
   const month = calendarMonth.getMonth()
   const firstDayJs = new Date(year, month, 1).getDay()
@@ -717,6 +728,11 @@ export default function App() {
             <ContentSkeleton />
           ) : isProfilePage ? (
             <ProfilePage
+              key={
+                profile
+                  ? `${profile.id}-${profile.full_name}-${profile.cohort}-${profile.major}-${profile.class_name || ''}-${profile.support_course_code || ''}`
+                  : 'empty'
+              }
               session={session}
               profile={profile}
               courses={courses}
@@ -726,6 +742,7 @@ export default function App() {
           ) : selectedCourse ? (
             !selectedGroup ? (
               <CourseDetail
+                key={selectedCourse.id}
                 course={selectedCourse}
                 session={session}
                 profile={profile}
@@ -743,6 +760,7 @@ export default function App() {
               />
             ) : (
               <GroupRoom
+                key={selectedGroup.id}
                 course={selectedCourse}
                 group={selectedGroup}
                 session={session}

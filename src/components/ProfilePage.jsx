@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react'
+import { useState } from 'react'
 import { supabase } from '../supabaseClient'
 import {
   COHORTS,
@@ -46,7 +46,9 @@ export default function ProfilePage({
   const [fullName, setFullName] = useState(profile?.full_name || '')
   const [cohort, setCohort] = useState(profile?.cohort || 'K26')
   const [className, setClassName] = useState(profile?.class_name || '')
-  const [major, setMajor] = useState(parsed.major)
+  const [major, setMajor] = useState(
+    FIT_MAJORS.includes(parsed.major) ? parsed.major : parsed.major || FIT_MAJORS[0]
+  )
   const [specialization, setSpecialization] = useState(parsed.specialization)
   const [supportCourseCode, setSupportCourseCode] = useState(profile?.support_course_code || '')
 
@@ -59,17 +61,6 @@ export default function ProfilePage({
   const [showConfirmPwd, setShowConfirmPwd] = useState(false)
   const [savingPassword, setSavingPassword] = useState(false)
   const [passwordMsg, setPasswordMsg] = useState(null) // { type: 'success' | 'error', text: string }
-
-  useEffect(() => {
-    if (!profile) return
-    const next = splitMajorAndSpec(profile.major)
-    setFullName(profile.full_name || '')
-    setCohort(profile.cohort || 'K26')
-    setClassName(profile.class_name || '')
-    setMajor(FIT_MAJORS.includes(next.major) ? next.major : next.major || FIT_MAJORS[0])
-    setSpecialization(next.specialization)
-    setSupportCourseCode(profile.support_course_code || '')
-  }, [profile])
 
   const isSenior = Boolean(profile?.is_senior)
   const canPickSpecialization = SENIOR_COHORTS.includes(cohort)

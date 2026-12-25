@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState } from 'react'
+import { useMemo, useState } from 'react'
 import { supabase } from '../supabaseClient'
 import {
   ClipboardCheck,
@@ -89,18 +89,18 @@ export default function GroupAttendanceTab({
   const [noteDraft, setNoteDraft] = useState('')
   const [formError, setFormError] = useState('')
 
-  const [sessionForm, setSessionForm] = useState({
+  const [sessionForm, setSessionForm] = useState(() => ({
     title: '',
     session_date: new Date().toISOString().slice(0, 10),
-  })
+  }))
 
-  // Đồng bộ buổi đang chọn khi danh sách buổi thay đổi
-  useEffect(() => {
-    if (sessions.length === 0) {
-      setSelectedSessionId(null)
-    } else if (!selectedSessionId || !sessions.some((s) => s.id === selectedSessionId)) {
-      setSelectedSessionId(sessions[0].id)
+  // Tự động chọn buổi hợp lệ trong render thay vì gọi setState đồng bộ trong useEffect
+  const effectiveSessionId = useMemo(() => {
+    if (sessions.length === 0) return null
+    if (selectedSessionId && sessions.some((s) => s.id === selectedSessionId)) {
+      return selectedSessionId
     }
+    return sessions[0].id
   }, [sessions, selectedSessionId])
 
   // Danh sách sinh viên cần điểm danh (loại trừ Mentor / Trưởng nhóm phụ trách)
@@ -139,7 +139,7 @@ export default function GroupAttendanceTab({
     [studentMembers, statsByUserId]
   )
 
-  const selectedSession = sessions.find((s) => s.id === selectedSessionId) || null
+  const selectedSession = sessions.find((s) => s.id === effectiveSessionId) || null
 
   const handleCreateSession = async (e) => {
     e.preventDefault()
@@ -594,7 +594,7 @@ export default function GroupAttendanceTab({
           {/* Thanh chọn buổi học */}
           <div className="flex flex-wrap gap-2">
             {sessions.map((s) => {
-              const active = s.id === selectedSessionId
+              const active = s.id === effectiveSessionId
               const sessionRecs = records.filter((r) => r.session_id === s.id)
               const presentCount = sessionRecs.filter((r) => r.status === 'PRESENT').length
               return (

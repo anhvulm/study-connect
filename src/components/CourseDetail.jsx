@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState } from 'react'
+import { useCallback, useEffect, useMemo, useState } from 'react'
 import { supabase } from '../supabaseClient'
 import { WEEKDAYS, checkScheduleConflicts } from '../utils/scheduleConflict'
 import {
@@ -120,8 +120,8 @@ export default function CourseDetail({
   const [resources, setResources] = useState([])
   const [courseEnrollments, setCourseEnrollments] = useState([])
 
-  // Chọn giảng viên lớp đang học của sinh viên
-  const [selectedLecturer, setSelectedLecturer] = useState(enrollment?.selected_lecturer || '')
+  // Chọn giảng viên lớp đang học của sinh viên (ưu tiên giá trị vừa chọn, fallback enrollment -> GV đầu)
+  const [lecturerOverride, setLecturerOverride] = useState(null)
   const [savingLecturer, setSavingLecturer] = useState(false)
   const [actionMsg, setActionMsg] = useState(null) // { type: 'info' | 'warn', text: string }
 
@@ -185,16 +185,13 @@ export default function CourseDetail({
   const userId = session.user.id
   const lecturers = Array.isArray(course.lecturers) ? course.lecturers : []
   const chapters = Array.isArray(course.chapters) ? course.chapters : []
+  const selectedLecturer = lecturerOverride ?? enrollment?.selected_lecturer ?? lecturers[0] ?? ''
 
   // Kiểm tra xung đột lịch theo thời gian thực ngay khi chọn Thứ/Giờ trong form Tạo nhóm mới
   const newGroupConflict = useMemo(
     () => checkScheduleConflicts(groupForm, busySchedules, allMyGroups),
     [groupForm, busySchedules, allMyGroups]
   )
-
-  useEffect(() => {
-    setSelectedLecturer(enrollment?.selected_lecturer || lecturers[0] || '')
-  }, [enrollment?.selected_lecturer, course.id])
 
   useEffect(() => {
     if (!actionMsg) return
@@ -215,7 +212,7 @@ export default function CourseDetail({
     return () => window.removeEventListener('keydown', onKeyDown)
   }, [])
 
-  const fetchCourseData = async () => {
+  const fetchCourseData = useCallback(async () => {
     // Đợt 1: chỉ lấy dữ liệu thuộc học phần hiện tại
     const [
       { data: tipsData },
@@ -290,13 +287,14 @@ export default function CourseDetail({
     setResources(safeResources)
     setCourseEnrollments(safeEnrollments)
     setLoading(false)
-  }
+  }, [course.id, userId])
 
   useEffect(() => {
-    setLoading(true)
-    setActiveTab('course')
-    fetchCourseData()
-  }, [course.id])
+    const loadCourse = async () => {
+      await fetchCourseData()
+    }
+    void loadCourse()
+  }, [fetchCourseData])
 
   const allExpanded = Object.values(openSections).every(Boolean)
   const handleToggleAll = () => {
@@ -316,7 +314,7 @@ export default function CourseDetail({
 
   // Cập nhật Giảng viên lớp đang học trong course_enrollments
   const handleChangeLecturer = async (lecturerName) => {
-    setSelectedLecturer(lecturerName)
+    setLecturerOverride(lecturerName)
     if (!isEnrolled) return
     setSavingLecturer(true)
     const { error } = await supabase

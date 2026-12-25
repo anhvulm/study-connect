@@ -99,13 +99,26 @@ export default function Navbar({
     return () => document.removeEventListener('mousedown', handleClickOutside)
   }, [])
 
+  const openCommandPalette = () => {
+    setOpenPanel(null)
+    setQuickSearch('')
+    setActiveIndex(0)
+    setCommandOpen(true)
+  }
+
   // Phím tắt toàn cục Ctrl + K (hoặc Cmd + K) để mở tìm kiếm nhanh
   useEffect(() => {
     const handleGlobalKey = (e) => {
       if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'k') {
         e.preventDefault()
         setOpenPanel(null)
-        setCommandOpen((prev) => !prev)
+        setCommandOpen((prev) => {
+          if (!prev) {
+            setQuickSearch('')
+            setActiveIndex(0)
+          }
+          return !prev
+        })
       } else if (e.key === 'Escape') {
         setCommandOpen(false)
         setOpenPanel(null)
@@ -117,11 +130,9 @@ export default function Navbar({
 
   // Tự động focus vào ô nhập khi mở Command Palette
   useEffect(() => {
-    if (commandOpen) {
-      setQuickSearch('')
-      setActiveIndex(0)
-      setTimeout(() => searchInputRef.current?.focus(), 30)
-    }
+    if (!commandOpen) return
+    const timer = setTimeout(() => searchInputRef.current?.focus(), 30)
+    return () => clearTimeout(timer)
   }, [commandOpen])
 
   // Tìm nhanh 20 môn theo tên, mã môn, khoa, giảng viên + nhóm đang tham gia
@@ -181,10 +192,6 @@ export default function Navbar({
 
     return [...matchedGroups, ...matchedCourses]
   }, [quickSearch, courses, myGroups, coursesById, enrolledCourseIds])
-
-  useEffect(() => {
-    setActiveIndex(0)
-  }, [quickSearch])
 
   const executeCommandItem = (item) => {
     if (!item) return
@@ -266,10 +273,7 @@ export default function Navbar({
           <div className="flex items-center gap-1 sm:gap-2 relative">
             {/* 1. Nút mở tìm nhanh Ctrl + K */}
             <button
-              onClick={() => {
-                setOpenPanel(null)
-                setCommandOpen(true)
-              }}
+              onClick={openCommandPalette}
               title="Tìm nhanh môn học, giảng viên và nhóm (Ctrl + K)"
               className="hidden lg:inline-flex items-center gap-2.5 px-3 py-1.5 rounded-lg bg-white/12 hover:bg-white/20 border border-white/20 text-xs text-blue-100 transition cursor-pointer"
             >
@@ -281,10 +285,7 @@ export default function Navbar({
             </button>
 
             <button
-              onClick={() => {
-                setOpenPanel(null)
-                setCommandOpen(true)
-              }}
+              onClick={openCommandPalette}
               title="Tìm nhanh (Ctrl + K)"
               className="lg:hidden p-2 rounded-full hover:bg-white/15 transition cursor-pointer"
             >
@@ -578,14 +579,20 @@ export default function Navbar({
                 ref={searchInputRef}
                 type="text"
                 value={quickSearch}
-                onChange={(e) => setQuickSearch(e.target.value)}
+                onChange={(e) => {
+                  setQuickSearch(e.target.value)
+                  setActiveIndex(0)
+                }}
                 onKeyDown={handlePaletteKeyDown}
                 placeholder="Tìm tên môn, mã môn, khoa, tên giảng viên hoặc nhóm..."
                 className="flex-1 text-sm text-slate-900 bg-transparent focus:outline-none placeholder:text-slate-400"
               />
               {quickSearch && (
                 <button
-                  onClick={() => setQuickSearch('')}
+                  onClick={() => {
+                    setQuickSearch('')
+                    setActiveIndex(0)
+                  }}
                   className="p-1 text-slate-400 hover:text-slate-600 cursor-pointer"
                 >
                   <X className="w-4 h-4" />

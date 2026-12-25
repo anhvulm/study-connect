@@ -71,6 +71,11 @@ Tài liệu ngữ cảnh kỹ thuật và nghiệp vụ dùng để bàn giao ch
 - **Cụm P1.3 (Supabase Storage & Thông báo cá nhân Realtime):**
   - Đã tạo bucket `study-resources` (≤ 15 MB) kèm cột metadata `storage_path`, `file_name`, `file_size`, `mime_type` ở `resources` (`20261225_p1_3_storage_and_notifications.sql`); hỗ trợ tải file thật song song dán link ở cả `GroupResourcesTab.jsx` và `CourseDetail.jsx`.
   - Đã tạo bảng `public.notifications` + 4 trigger tự động (`member_joined`, `schedule_finalized`, `attendance_absent`/`attendance_danger`, `group_resource_pending`/`resource_public_approved`) và đồng bộ Realtime lên chuông thông báo ở `Navbar.jsx`.
+- **Cụm P2 (Độ ổn định, Unit Test & Dọn kỹ thuật):**
+  - Thêm `src/components/ErrorBoundary.jsx` bọc toàn app trong `src/main.jsx`.
+  - Xử lý triệt để toàn bộ cảnh báo `oxlint` về **`0 errors / 0 warnings`** theo chuẩn React 19 Compiler.
+  - Thêm bộ unit test `src/utils/scheduleConflict.test.js` (`npm test` chạy bằng `node --test`, không thêm dependency).
+  - Xóa file rác template Vite (`src/App.css`, `src/assets/*`, `public/favicon.svg`, `public/icons.svg`, `.code`) và viết lại `README.md` chuẩn Study Connect.
 
 ## 5. Quy ước làm việc khi tiếp quản
 - Nếu yêu cầu mới thiếu dữ kiện quan trọng hoặc có điểm chưa rõ, cần hỏi trực tiếp để chốt trước khi sửa code/SQL.
