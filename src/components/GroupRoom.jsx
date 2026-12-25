@@ -1,6 +1,12 @@
 import { useEffect, useMemo, useRef, useState } from 'react'
 import { supabase } from '../supabaseClient'
-import { checkScheduleConflicts, parseScheduleSlots } from '../utils/scheduleConflict'
+import {
+  WEEKDAYS,
+  SESSION_PERIODS,
+  checkScheduleConflicts,
+  parseScheduleSlots,
+  buildGoogleCalendarUrl,
+} from '../utils/scheduleConflict'
 import GroupAttendanceTab from './GroupAttendanceTab'
 import GroupResourcesTab from './GroupResourcesTab'
 import {
@@ -110,6 +116,7 @@ export default function GroupRoom({
   const [resourceVotes, setResourceVotes] = useState([])
   const [attendanceSessions, setAttendanceSessions] = useState([])
   const [attendanceRecords, setAttendanceRecords] = useState([])
+  const [commonAvailability, setCommonAvailability] = useState([])
 
   // 4 Tab trong phòng nhóm: 'poll' | 'attendance' | 'chat' | 'resources'
   const [activeTab, setActiveTab] = useState('poll')
@@ -217,7 +224,7 @@ export default function GroupRoom({
       )
     )
 
-    const [profilesRes, votesRes, resVotesRes, recordsRes] = await Promise.all([
+    const [profilesRes, votesRes, resVotesRes, recordsRes, availRes] = await Promise.all([
       neededUserIds.length > 0
         ? supabase
             .from('profiles')
@@ -233,6 +240,7 @@ export default function GroupRoom({
       sessionIds.length > 0
         ? supabase.from('attendance_records').select('*').in('session_id', sessionIds)
         : Promise.resolve({ data: [] }),
+      supabase.rpc('get_group_common_availability', { p_group_id: group.id }),
     ])
 
     const map = {}
@@ -252,6 +260,9 @@ export default function GroupRoom({
     setResourceVotes(resVotesRes.data || [])
     setAttendanceSessions(safeSessions)
     setAttendanceRecords(recordsRes.data || [])
+    if (!availRes.error && Array.isArray(availRes.data)) {
+      setCommonAvailability(availRes.data)
+    }
     setLoading(false)
   }
 
@@ -582,13 +593,15 @@ export default function GroupRoom({
     }
   }
 
-  const gCalUrl = `https://calendar.google.com/calendar/render?action=TEMPLATE&text=${encodeURIComponent(
-    `[Study Connect] ${groupData.name} (${course.code})`
-  )}&details=${encodeURIComponent(
-    `Môn học: ${course.name}\nLịch học nhóm: ${groupData.schedule_text}\nMục tiêu: ${groupData.goal}\n${
-      groupData.description ? 'Mô tả: ' + groupData.description : ''
-    }`
-  )}&location=${encodeURIComponent(groupData.meeting_link || groupData.format)}`
+  const gCalUrl = useMemo(() => buildGoogleCalendarUrl(groupData, course), [groupData, course])
+
+  const availabilityMap = useMemo(() => {
+    const map = {}
+    commonAvailability.forEach((row) => {
+      map[`${row.day_of_week}-${row.session_period}`] = row
+    })
+    return map
+  }, [commonAvailability])
 
   // Thống kê bình chọn khung giờ
   const maxVotes = options.reduce((max, opt) => {
@@ -919,6 +932,89 @@ export default function GroupRoom({
                   </div>
                 </div>
 
+                {/* Gợi ý khung giờ cả nhóm cùng rảnh (ẩn danh qua RPC) */}
+                {commonAvailability.length > 0 && (
+                  <div className="rounded-xl border border-[#cce0f5] bg-[#f8fbff] p-4 sm:p-5">
+                    <div className="flex flex-wrap items-center justify-between gap-2 mb-3">
+                      <div>
+                        <div className="text-sm font-semibold text-[#004494] flex items-center gap-1.5">
+                          <Sparkles className="w-4 h-4 text-[#0f6cbf]" />
+                          Gợi ý khung giờ cả nhóm cùng rảnh (ẩn danh)
+                        </div>
+                        <p className="text-[11.5px] text-slate-500 mt-0.5">
+                          Tổng hợp tự động từ lịch bận cá nhân của thành viên mà không lộ thông tin riêng tư. Bấm vào ô xanh để điền nhanh khung giờ đề xuất.
+                        </p>
+                      </div>
+                      <div className="flex items-center gap-2 text-[10.5px] text-slate-600">
+                        <span className="inline-flex items-center gap-1">
+                          <span className="w-2.5 h-2.5 rounded bg-emerald-200 border border-emerald-400" /> 100% rảnh
+                        </span>
+                        <span className="inline-flex items-center gap-1">
+                          <span className="w-2.5 h-2.5 rounded bg-sky-100 border border-sky-300" /> ≥ 60%
+                        </span>
+                        <span className="inline-flex items-center gap-1">
+                          <span className="w-2.5 h-2.5 rounded bg-amber-100 border border-amber-300" /> Ít người rảnh
+                        </span>
+                      </div>
+                    </div>
+
+                    <div className="overflow-x-auto rounded-lg border border-slate-200 bg-white">
+                      <table className="w-full min-w-[520px] border-collapse text-[11px]">
+                        <thead>
+                          <tr className="bg-slate-50 border-b border-slate-200 text-slate-600">
+                            <th className="py-2 px-2.5 text-left font-semibold border-r border-slate-200 w-20">Buổi</th>
+                            {WEEKDAYS.map((day) => (
+                              <th key={day.value} className="py-2 px-1 text-center font-semibold border-r last:border-r-0 border-slate-100">
+                                {day.short}
+                              </th>
+                            ))}
+                          </tr>
+                        </thead>
+                        <tbody className="divide-y divide-slate-200">
+                          {SESSION_PERIODS.map((period) => (
+                            <tr key={period.key}>
+                              <td className="py-2 px-2.5 font-semibold text-slate-700 bg-slate-50/70 border-r border-slate-200">
+                                {period.label}
+                              </td>
+                              {WEEKDAYS.map((day) => {
+                                const cell = availabilityMap[`${day.value}-${period.key}`]
+                                const free = cell?.free_count ?? members.length
+                                const total = cell?.total_members ?? members.length
+                                const ratio = total > 0 ? free / total : 1
+                                const toneClass =
+                                  ratio === 1
+                                    ? 'bg-emerald-50 text-emerald-800 hover:bg-emerald-100'
+                                    : ratio >= 0.6
+                                    ? 'bg-sky-50 text-sky-800 hover:bg-sky-100'
+                                    : ratio >= 0.3
+                                    ? 'bg-amber-50 text-amber-800 hover:bg-amber-100'
+                                    : 'bg-red-50/80 text-red-700 hover:bg-red-100'
+                                const suggestedText = `${day.label}, ${period.defaultStart} - ${period.defaultEnd}`
+
+                                return (
+                                  <td key={`${day.value}-${period.key}`} className="p-1 border-r last:border-r-0 border-slate-100">
+                                    <button
+                                      type="button"
+                                      onClick={() => {
+                                        setNewSlot(suggestedText)
+                                        showToastMsg(`Đã điền khung giờ gợi ý: ${suggestedText}`)
+                                      }}
+                                      title={`${day.label} buổi ${period.label}: ${free}/${total} thành viên rảnh — bấm để điền nhanh`}
+                                      className={`w-full py-1.5 px-1 rounded-md font-semibold tabular-nums transition cursor-pointer ${toneClass}`}
+                                    >
+                                      {free}/{total}
+                                    </button>
+                                  </td>
+                                )
+                              })}
+                            </tr>
+                          ))}
+                        </tbody>
+                      </table>
+                    </div>
+                  </div>
+                )}
+
                 {/* Danh sách phương án bình chọn */}
                 {sortedOptions.length === 0 ? (
                   <div className="py-10 px-4 rounded-xl border border-dashed border-slate-300 bg-slate-50/50 text-center">
@@ -1094,6 +1190,7 @@ export default function GroupRoom({
             {activeTab === 'attendance' && (
               <GroupAttendanceTab
                 groupId={groupData.id}
+                groupName={groupData.name}
                 creatorId={groupData.creator_id}
                 userId={userId}
                 isLeader={canManageGroup}

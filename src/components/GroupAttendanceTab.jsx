@@ -14,6 +14,10 @@ import {
   X,
   ShieldAlert,
   Check,
+  Download,
+  Table2,
+  ListChecks,
+  MessageSquareText,
 } from 'lucide-react'
 
 function getInitials(name) {
@@ -33,26 +37,38 @@ function formatDateVN(dateStr) {
 const STATUS_META = {
   PRESENT: {
     label: 'Có mặt',
+    short: 'CM',
     badgeClass: 'bg-emerald-50 border-emerald-300 text-emerald-800',
     btnActive: 'bg-emerald-600 border-emerald-600 text-white',
     icon: CheckCircle2,
   },
   ABSENT: {
     label: 'Vắng',
+    short: 'V',
     badgeClass: 'bg-red-50 border-red-300 text-red-700',
     btnActive: 'bg-red-600 border-red-600 text-white',
     icon: XCircle,
   },
   EXCUSED: {
     label: 'Có phép',
+    short: 'CP',
     badgeClass: 'bg-amber-50 border-amber-300 text-amber-800',
     btnActive: 'bg-amber-500 border-amber-500 text-white',
     icon: Clock,
   },
 }
 
+function escapeCsvCell(value) {
+  const str = String(value ?? '')
+  if (/[",\n\r]/.test(str)) {
+    return `"${str.replace(/"/g, '""')}"`
+  }
+  return str
+}
+
 export default function GroupAttendanceTab({
   groupId,
+  groupName = '',
   creatorId,
   userId,
   isLeader,
@@ -64,10 +80,13 @@ export default function GroupAttendanceTab({
   onKickMember,
   onToast,
 }) {
+  const [viewMode, setViewMode] = useState('session') // 'session' | 'matrix'
   const [selectedSessionId, setSelectedSessionId] = useState(sessions[0]?.id || null)
   const [showCreateModal, setShowCreateModal] = useState(false)
   const [creating, setCreating] = useState(false)
   const [savingCell, setSavingCell] = useState(null) // `${sessionId}-${userId}` | 'bulk'
+  const [editingNoteUserId, setEditingNoteUserId] = useState(null)
+  const [noteDraft, setNoteDraft] = useState('')
   const [formError, setFormError] = useState('')
 
   const [sessionForm, setSessionForm] = useState({
@@ -171,6 +190,7 @@ export default function GroupAttendanceTab({
   const handleMarkStatus = async (targetUserId, status) => {
     if (!selectedSession || !isLeader) return
     const key = `${selectedSession.id}-${targetUserId}`
+    const existingNote = recordMap[key]?.note || null
     setSavingCell(key)
 
     const { error } = await supabase.from('attendance_records').upsert(
@@ -178,6 +198,7 @@ export default function GroupAttendanceTab({
         session_id: selectedSession.id,
         user_id: targetUserId,
         status,
+        note: existingNote,
         updated_at: new Date().toISOString(),
       },
       { onConflict: 'session_id,user_id' }
@@ -191,6 +212,35 @@ export default function GroupAttendanceTab({
     await onRefresh?.()
   }
 
+  const handleSaveNote = async (targetUserId) => {
+    if (!selectedSession || !isLeader) return
+    const key = `${selectedSession.id}-${targetUserId}`
+    const existing = recordMap[key]
+    const nextStatus = existing?.status || 'EXCUSED'
+    setSavingCell(key)
+
+    const { error } = await supabase.from('attendance_records').upsert(
+      {
+        session_id: selectedSession.id,
+        user_id: targetUserId,
+        status: nextStatus,
+        note: noteDraft.trim() || null,
+        updated_at: new Date().toISOString(),
+      },
+      { onConflict: 'session_id,user_id' }
+    )
+
+    setSavingCell(null)
+    if (error) {
+      onToast?.('Không thể lưu ghi chú: ' + error.message)
+      return
+    }
+    setEditingNoteUserId(null)
+    setNoteDraft('')
+    onToast?.('Đã lưu ghi chú điểm danh.')
+    await onRefresh?.()
+  }
+
   const handleMarkAllPresent = async () => {
     if (!selectedSession || !isLeader || studentMembers.length === 0) return
     setSavingCell('bulk')
@@ -199,6 +249,7 @@ export default function GroupAttendanceTab({
       session_id: selectedSession.id,
       user_id: m.user_id,
       status: 'PRESENT',
+      note: recordMap[`${selectedSession.id}-${m.user_id}`]?.note || null,
       updated_at: new Date().toISOString(),
     }))
 
@@ -213,6 +264,76 @@ export default function GroupAttendanceTab({
     }
     onToast?.(`Đã chấm Có mặt cho toàn bộ ${studentMembers.length} sinh viên.`)
     await onRefresh?.()
+  }
+
+  // Sắp xếp buổi theo thời gian tăng dần cho Ma trận tổng hợp & Xuất CSV
+  const orderedSessions = useMemo(
+    () =>
+      [...sessions].sort((a, b) => {
+        const dateCmp = String(a.session_date || '').localeCompare(String(b.session_date || ''))
+        if (dateCmp !== 0) return dateCmp
+        return String(a.created_at || '').localeCompare(String(b.created_at || ''))
+      }),
+    [sessions]
+  )
+
+  const handleExportCsv = () => {
+    if (studentMembers.length === 0 || orderedSessions.length === 0) {
+      onToast?.('Chưa có đủ dữ liệu điểm danh để xuất CSV.')
+      return
+    }
+
+    const headers = [
+      'MSSV',
+      'Họ và tên',
+      'Lớp',
+      'Có mặt',
+      'Có phép',
+      'Vắng',
+      'Cảnh báo (>2)',
+      ...orderedSessions.map((s) => `${s.title} (${formatDateVN(s.session_date)})`),
+    ]
+
+    const rows = studentMembers.map((m) => {
+      const mp = profilesMap[m.user_id]
+      const st = statsByUserId[m.user_id] || { present: 0, absent: 0, excused: 0 }
+      const sessionCells = orderedSessions.map((s) => {
+        const rec = recordMap[`${s.id}-${m.user_id}`]
+        if (!rec?.status) return 'Chưa chấm'
+        const label = STATUS_META[rec.status]?.label || rec.status
+        return rec.note ? `${label} (${rec.note})` : label
+      })
+      return [
+        mp?.mssv || '',
+        mp?.full_name || 'Sinh viên',
+        mp?.class_name || '',
+        st.present,
+        st.excused,
+        st.absent,
+        st.absent > 2 ? 'Cảnh báo đỏ' : 'Bình thường',
+        ...sessionCells,
+      ]
+    })
+
+    const csvContent =
+      '\uFEFF' +
+      [headers, ...rows].map((row) => row.map(escapeCsvCell).join(',')).join('\r\n')
+
+    const blob = new Blob([csvContent], { type: 'text/csv;charset=utf-8;' })
+    const url = URL.createObjectURL(blob)
+    const link = document.createElement('a')
+    const slug = (groupName || groupId || 'nhom')
+      .toLowerCase()
+      .replace(/[^a-z0-9]+/gi, '-')
+      .replace(/(^-|-$)/g, '')
+      .slice(0, 32)
+    link.href = url
+    link.download = `diem-danh-${slug || 'nhom'}-${new Date().toISOString().slice(0, 10)}.csv`
+    document.body.appendChild(link)
+    link.click()
+    document.body.removeChild(link)
+    URL.revokeObjectURL(url)
+    onToast?.('Đã xuất file CSV điểm danh (mở tốt bằng Excel tiếng Việt).')
   }
 
   const myStats = statsByUserId[userId]
@@ -230,21 +351,64 @@ export default function GroupAttendanceTab({
           </p>
         </div>
 
-        {isLeader && (
-          <button
-            onClick={() => {
-              setFormError('')
-              setSessionForm({
-                title: `Buổi ${sessions.length + 1}: `,
-                session_date: new Date().toISOString().slice(0, 10),
-              })
-              setShowCreateModal(true)
-            }}
-            className="self-start sm:self-center inline-flex items-center gap-1.5 px-3.5 py-2 rounded-lg bg-[#004494] hover:bg-[#003575] text-white text-xs font-semibold cursor-pointer shrink-0 transition"
-          >
-            <Plus className="w-3.5 h-3.5" /> Tạo buổi điểm danh
-          </button>
-        )}
+        <div className="flex flex-wrap items-center gap-2 self-start sm:self-center shrink-0">
+          {sessions.length > 0 && (
+            <>
+              <div className="inline-flex rounded-lg border border-slate-300 bg-white overflow-hidden">
+                <button
+                  type="button"
+                  onClick={() => setViewMode('session')}
+                  className={`px-2.5 py-1.5 text-xs font-medium inline-flex items-center gap-1 cursor-pointer transition ${
+                    viewMode === 'session'
+                      ? 'bg-[#eef5fc] text-[#0f6cbf] font-semibold'
+                      : 'text-slate-600 hover:bg-slate-50'
+                  }`}
+                >
+                  <ListChecks className="w-3.5 h-3.5" />
+                  <span>Theo buổi</span>
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setViewMode('matrix')}
+                  className={`px-2.5 py-1.5 text-xs font-medium inline-flex items-center gap-1 border-l border-slate-300 cursor-pointer transition ${
+                    viewMode === 'matrix'
+                      ? 'bg-[#eef5fc] text-[#0f6cbf] font-semibold'
+                      : 'text-slate-600 hover:bg-slate-50'
+                  }`}
+                >
+                  <Table2 className="w-3.5 h-3.5" />
+                  <span>Ma trận</span>
+                </button>
+              </div>
+
+              <button
+                type="button"
+                onClick={handleExportCsv}
+                title="Xuất bảng điểm danh CSV (mở bằng Excel)"
+                className="inline-flex items-center gap-1 px-3 py-1.5 rounded-lg border border-slate-300 bg-white hover:border-[#0f6cbf] hover:text-[#0f6cbf] text-xs font-semibold text-slate-700 cursor-pointer transition"
+              >
+                <Download className="w-3.5 h-3.5" />
+                <span>Xuất CSV</span>
+              </button>
+            </>
+          )}
+
+          {isLeader && (
+            <button
+              onClick={() => {
+                setFormError('')
+                setSessionForm({
+                  title: `Buổi ${sessions.length + 1}: `,
+                  session_date: new Date().toISOString().slice(0, 10),
+                })
+                setShowCreateModal(true)
+              }}
+              className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-lg bg-[#004494] hover:bg-[#003575] text-white text-xs font-semibold cursor-pointer shrink-0 transition"
+            >
+              <Plus className="w-3.5 h-3.5" /> Tạo buổi điểm danh
+            </button>
+          )}
+        </div>
       </div>
 
       {/* Nhắc riêng cho bản thân sinh viên nếu chính mình đang có số buổi vắng */}
@@ -319,6 +483,111 @@ export default function GroupAttendanceTab({
               ? 'Bấm "Tạo buổi điểm danh" để bắt đầu theo dõi chuyên cần cho từng buổi học nhóm.'
               : 'Khi Mentor hoặc Trưởng nhóm mở buổi điểm danh, lịch sử chuyên cần sẽ hiển thị tại đây.'}
           </p>
+        </div>
+      ) : viewMode === 'matrix' ? (
+        /* ==================== CHẾ ĐỘ XEM MA TRẬN TỔNG HỢP ==================== */
+        <div className="border border-slate-300 rounded-xl overflow-hidden bg-white">
+          <div className="px-4 py-3 bg-slate-50 border-b border-slate-300 flex flex-wrap items-center justify-between gap-2">
+            <div>
+              <div className="text-sm font-bold text-slate-900">
+                Ma trận chuyên cần tổng hợp ({orderedSessions.length} buổi × {studentMembers.length} SV)
+              </div>
+              <div className="text-[11px] text-slate-500 mt-0.5">
+                Rê chuột vào từng ô để xem ghi chú / lý do. CM = Có mặt · CP = Có phép · V = Vắng không phép.
+              </div>
+            </div>
+          </div>
+
+          {studentMembers.length === 0 ? (
+            <div className="p-6 text-center text-xs text-slate-500">
+              Nhóm hiện chưa có sinh viên nào khác ngoài Trưởng nhóm/Mentor để hiển thị.
+            </div>
+          ) : (
+            <div className="overflow-x-auto">
+              <table className="w-full text-left border-collapse text-xs">
+                <thead>
+                  <tr className="bg-slate-50/80 border-b border-slate-200 text-slate-600 font-semibold">
+                    <th className="py-2.5 px-3.5 sticky left-0 bg-slate-50 z-10 min-w-[180px] border-r border-slate-200">
+                      Sinh viên
+                    </th>
+                    {orderedSessions.map((s, idx) => (
+                      <th
+                        key={s.id}
+                        title={`${s.title} (${formatDateVN(s.session_date)})`}
+                        className="py-2 px-2 text-center min-w-[68px] border-r border-slate-100"
+                      >
+                        <div className="font-bold text-slate-700">B{idx + 1}</div>
+                        <div className="text-[10px] font-normal text-slate-400">
+                          {formatDateVN(s.session_date).slice(0, 5)}
+                        </div>
+                      </th>
+                    ))}
+                    <th className="py-2 px-2.5 text-center text-emerald-700">CM</th>
+                    <th className="py-2 px-2.5 text-center text-amber-700">CP</th>
+                    <th className="py-2 px-2.5 text-center text-red-700">Vắng</th>
+                  </tr>
+                </thead>
+                <tbody className="divide-y divide-slate-200">
+                  {studentMembers.map((m) => {
+                    const mp = profilesMap[m.user_id]
+                    const st = statsByUserId[m.user_id] || { present: 0, absent: 0, excused: 0 }
+                    const isOverLimit = st.absent > 2
+                    return (
+                      <tr key={m.user_id} className={isOverLimit ? 'bg-red-50/45' : 'hover:bg-[#f8fbff]'}>
+                        <td
+                          className={`py-2.5 px-3.5 sticky left-0 z-10 border-r border-slate-200 ${
+                            isOverLimit ? 'bg-red-50/90' : 'bg-white'
+                          }`}
+                        >
+                          <div className="font-semibold text-slate-900 truncate max-w-[180px]">
+                            {mp?.full_name || 'Sinh viên'}
+                          </div>
+                          <div className="text-[10.5px] text-slate-500 font-mono">
+                            {mp?.mssv || '—'}
+                            {mp?.class_name ? ` · ${mp.class_name}` : ''}
+                          </div>
+                        </td>
+                        {orderedSessions.map((s) => {
+                          const rec = recordMap[`${s.id}-${m.user_id}`]
+                          const meta = rec?.status ? STATUS_META[rec.status] : null
+                          const tooltip = meta
+                            ? `${meta.label}${rec?.note ? ` — Lý do: ${rec.note}` : ''}`
+                            : 'Chưa chấm'
+                          return (
+                            <td key={s.id} className="py-2 px-1.5 text-center border-r border-slate-100" title={tooltip}>
+                              {meta ? (
+                                <span
+                                  className={`inline-flex items-center justify-center w-8 py-0.5 rounded border text-[10.5px] font-bold ${meta.badgeClass}`}
+                                >
+                                  {meta.short}
+                                  {rec?.note ? '*' : ''}
+                                </span>
+                              ) : (
+                                <span className="text-slate-300">—</span>
+                              )}
+                            </td>
+                          )
+                        })}
+                        <td className="py-2 px-2.5 text-center font-semibold text-emerald-700 tabular-nums">
+                          {st.present}
+                        </td>
+                        <td className="py-2 px-2.5 text-center font-semibold text-amber-700 tabular-nums">
+                          {st.excused}
+                        </td>
+                        <td
+                          className={`py-2 px-2.5 text-center font-bold tabular-nums ${
+                            isOverLimit ? 'text-red-700 bg-red-100/70' : st.absent > 0 ? 'text-amber-800' : 'text-slate-500'
+                          }`}
+                        >
+                          {st.absent}
+                        </td>
+                      </tr>
+                    )
+                  })}
+                </tbody>
+              </table>
+            </div>
+          )}
         </div>
       ) : (
         <div className="space-y-4">
@@ -448,6 +717,49 @@ export default function GroupAttendanceTab({
                                     {mp?.mssv || '—'}
                                     {mp?.class_name ? ` · ${mp.class_name}` : ''}
                                   </div>
+                                  {rec?.note && editingNoteUserId !== m.user_id && (
+                                    <div className="mt-1 inline-flex items-center gap-1 px-2 py-0.5 rounded bg-slate-100 border border-slate-200 text-[10.5px] text-slate-600 max-w-xs">
+                                      <MessageSquareText className="w-3 h-3 text-slate-400 shrink-0" />
+                                      <span className="truncate" title={rec.note}>
+                                        {rec.note}
+                                      </span>
+                                    </div>
+                                  )}
+                                  {isLeader && editingNoteUserId === m.user_id && (
+                                    <div className="mt-1.5 flex items-center gap-1.5 max-w-xs">
+                                      <input
+                                        type="text"
+                                        autoFocus
+                                        value={noteDraft}
+                                        onChange={(e) => setNoteDraft(e.target.value)}
+                                        onKeyDown={(e) => {
+                                          if (e.key === 'Enter') {
+                                            e.preventDefault()
+                                            handleSaveNote(m.user_id)
+                                          } else if (e.key === 'Escape') {
+                                            setEditingNoteUserId(null)
+                                          }
+                                        }}
+                                        placeholder="Ghi chú lý do vắng / có phép..."
+                                        className="flex-1 px-2 py-1 rounded border border-[#0f6cbf] text-[11px] bg-white focus:outline-none"
+                                      />
+                                      <button
+                                        type="button"
+                                        disabled={isSavingThis}
+                                        onClick={() => handleSaveNote(m.user_id)}
+                                        className="px-2 py-1 rounded bg-[#0f6cbf] text-white text-[10.5px] font-semibold cursor-pointer"
+                                      >
+                                        Lưu
+                                      </button>
+                                      <button
+                                        type="button"
+                                        onClick={() => setEditingNoteUserId(null)}
+                                        className="p-1 text-slate-400 hover:text-slate-700 cursor-pointer"
+                                      >
+                                        <X className="w-3.5 h-3.5" />
+                                      </button>
+                                    </div>
+                                  )}
                                 </div>
                               </div>
                             </td>
@@ -489,12 +801,28 @@ export default function GroupAttendanceTab({
                                     )
                                   })}
 
+                                  <button
+                                    type="button"
+                                    onClick={() => {
+                                      setEditingNoteUserId(editingNoteUserId === m.user_id ? null : m.user_id)
+                                      setNoteDraft(rec?.note || '')
+                                    }}
+                                    title={rec?.note ? 'Sửa ghi chú / lý do' : 'Thêm ghi chú / lý do'}
+                                    className={`p-1.5 rounded-md border transition cursor-pointer ${
+                                      rec?.note
+                                        ? 'border-[#0f6cbf] bg-[#eef5fc] text-[#0f6cbf]'
+                                        : 'border-slate-300 bg-white text-slate-500 hover:border-slate-500 hover:text-slate-800'
+                                    }`}
+                                  >
+                                    <MessageSquareText className="w-3.5 h-3.5" />
+                                  </button>
+
                                   {isOverLimit && (
                                     <button
                                       type="button"
                                       onClick={() => onKickMember?.(m.user_id, mp?.full_name)}
                                       title="Mời rời nhóm do vắng quá 2 buổi"
-                                      className="ml-1 p-1.5 rounded-md border border-red-300 bg-red-50 hover:bg-red-600 text-red-700 hover:text-white transition cursor-pointer"
+                                      className="ml-0.5 p-1.5 rounded-md border border-red-300 bg-red-50 hover:bg-red-600 text-red-700 hover:text-white transition cursor-pointer"
                                     >
                                       <UserX className="w-3.5 h-3.5" />
                                     </button>

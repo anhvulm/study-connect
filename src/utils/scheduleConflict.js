@@ -185,3 +185,78 @@ export function checkScheduleConflicts(target, busySchedules = [], myGroups = []
     groupConflicts,
   }
 }
+
+const GCAL_DAY_MAP = {
+  2: { jsDay: 1, rrule: 'MO' },
+  3: { jsDay: 2, rrule: 'TU' },
+  4: { jsDay: 3, rrule: 'WE' },
+  5: { jsDay: 4, rrule: 'TH' },
+  6: { jsDay: 5, rrule: 'FR' },
+  7: { jsDay: 6, rrule: 'SA' },
+  8: { jsDay: 0, rrule: 'SU' },
+}
+
+function formatGCalDateTime(dateObj, minutesOfDay) {
+  const y = dateObj.getFullYear()
+  const mo = String(dateObj.getMonth() + 1).padStart(2, '0')
+  const d = String(dateObj.getDate()).padStart(2, '0')
+  const h = String(Math.floor(minutesOfDay / 60)).padStart(2, '0')
+  const mi = String(minutesOfDay % 60).padStart(2, '0')
+  return `${y}${mo}${d}T${h}${mi}00`
+}
+
+/**
+ * Tạo liên kết Google Calendar đầy đủ dates (ngày học kế tiếp theo giờ VN) và recur RRULE hàng tuần
+ */
+export function buildGoogleCalendarUrl(group, course) {
+  const slots = parseScheduleSlots(group)
+  const title = `[Study Connect] ${group?.name || 'Nhóm ôn tập'}${course?.code ? ` (${course.code})` : ''}`
+  const details = [
+    course?.name ? `Môn học: ${course.name}` : '',
+    group?.schedule_text ? `Lịch học nhóm: ${group.schedule_text}` : '',
+    group?.goal ? `Mục tiêu: ${group.goal}` : '',
+    group?.description ? `Mô tả: ${group.description}` : '',
+  ]
+    .filter(Boolean)
+    .join('\n')
+
+  const params = new URLSearchParams({
+    action: 'TEMPLATE',
+    text: title,
+    details,
+    location: group?.meeting_link || group?.format || '',
+    ctz: 'Asia/Ho_Chi_Minh',
+  })
+
+  if (slots.length > 0) {
+    const startMin = slots[0].startMin ?? 19 * 60
+    const endMin = slots[0].endMin != null && slots[0].endMin > startMin ? slots[0].endMin : startMin + 120
+
+    const byDays = Array.from(
+      new Set(slots.map((s) => GCAL_DAY_MAP[s.day_of_week]?.rrule).filter(Boolean))
+    )
+    const jsDays = new Set(
+      slots.map((s) => GCAL_DAY_MAP[s.day_of_week]?.jsDay).filter((d) => d !== undefined)
+    )
+
+    const now = new Date()
+    let targetDate = new Date(now.getFullYear(), now.getMonth(), now.getDate())
+    for (let offset = 0; offset < 7; offset += 1) {
+      const candidate = new Date(now.getFullYear(), now.getMonth(), now.getDate() + offset)
+      if (!jsDays.has(candidate.getDay())) continue
+      const candidateEndMinutes = now.getHours() * 60 + now.getMinutes()
+      if (offset === 0 && candidateEndMinutes >= endMin) continue
+      targetDate = candidate
+      break
+    }
+
+    const startStr = formatGCalDateTime(targetDate, startMin)
+    const endStr = formatGCalDateTime(targetDate, endMin)
+    params.set('dates', `${startStr}/${endStr}`)
+    if (byDays.length > 0) {
+      params.set('recur', `RRULE:FREQ=WEEKLY;BYDAY=${byDays.join(',')}`)
+    }
+  }
+
+  return `https://calendar.google.com/calendar/render?${params.toString()}`
+}

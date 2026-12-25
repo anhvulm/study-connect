@@ -13,7 +13,7 @@ Tài liệu ngữ cảnh kỹ thuật và nghiệp vụ dùng để bàn giao ch
 - `src/App.jsx`: Điều phối đăng nhập, định tuyến URL bằng `react-router-dom` (`/`, `/dashboard`, `/courses`, `/courses/:courseCode`, `/courses/:courseCode/groups/:groupId`, `/profile`, `/reset-password`), nạp dữ liệu Supabase (`profiles`, `courses`, `study_groups`, `group_members`, `course_enrollments`, `user_busy_schedules`, `senior_tips`, `resources`), lọc theo 6 đơn vị/khoa và đăng ký/hủy học phần.
 - `src/supabaseClient.js`: Khởi tạo Supabase client từ biến môi trường `.env`.
 - `src/constants/academic.js`: Hằng số dùng chung (khóa `K26`–`K22`, 4 ngành FIT, 8 chuyên ngành) và helper tách/ghép `major` + chuyên ngành.
-- `src/utils/scheduleConflict.js`: Bộ máy phân tích chuỗi/giờ học và kiểm tra xung đột lịch (đối chiếu nhóm/poll với `user_busy_schedules` và `allMyGroups`).
+- `src/utils/scheduleConflict.js`: Bộ máy phân tích chuỗi/giờ học, kiểm tra xung đột lịch (đối chiếu nhóm/poll với `user_busy_schedules` và `allMyGroups`) và tạo link Google Calendar chuẩn `dates` + `recur=RRULE:FREQ=WEEKLY`.
 - `src/components/Auth.jsx`: Đăng nhập / Đăng ký chuẩn sinh viên Khoa CNTT — HCMUS, bảng điền nhanh 3 tài khoản Demo, **Quên mật khẩu** (`resetPasswordForEmail`) và màn hình **Đặt lại mật khẩu mới** (`PASSWORD_RECOVERY`).
 - `src/components/ProfilePage.jsx`: Trang hồ sơ cá nhân (`/profile`) cho phép sửa họ tên, khóa, lớp, ngành/chuyên ngành, môn phụ trách (Mentor) và đổi mật khẩu (các trường `mssv`, `is_senior`, `status` khóa cứng).
 - `src/components/Navbar.jsx`: Thanh điều hướng chuẩn Moodle HCMUS, menu hồ sơ (MSSV, lớp, vai trò Mentor), chuông thông báo (lưu đã đọc ở `localStorage`), tìm kiếm nhanh `Ctrl + K` (tìm theo tên môn, mã môn, khoa, giảng viên, nhóm).
@@ -21,7 +21,7 @@ Tài liệu ngữ cảnh kỹ thuật và nghiệp vụ dùng để bàn giao ch
 - `src/components/CourseDetail.jsx`: Trang chi tiết môn (5 tab: `Khóa học`, `Góc Khóa trên`, `Nhóm ôn tập`, `Kho tài liệu`, `Thành viên`), hiển thị 3 giảng viên phụ trách (cho phép SV chọn GV lớp mình học), đề cương 5 chương, ràng buộc đăng ký môn trước khi vào/tạo nhóm và cảnh báo trùng lịch.
 - `src/components/BusySchedulePanel.jsx`: Lưới lịch bận cá nhân 3 buổi (Sáng/Chiều/Tối) x 7 ngày (T2–CN) trên `Trang tổng quan`, có sửa giờ/phòng học chi tiết và tô đỏ ô bị trùng giờ với nhóm đang học.
 - `src/components/GroupRoom.jsx`: Phòng học nhóm (4 tab: `Lịch học / Poll`, `Điểm danh`, `Thảo luận`, `Tài liệu`), cảnh báo trùng lịch ngay trên banner và từng khung giờ Poll, chat **Supabase Realtime** (thay thế polling 5s), tách quyền **Người tạo nhóm** (giải tán nhóm) và **Mentor hỗ trợ** (sửa lịch/link, chốt lịch, điểm danh, mời rời nhóm), cột thành viên tách Mentor khỏi sức chứa.
-- `src/components/GroupAttendanceTab.jsx`: Tạo buổi điểm danh, chấm `PRESENT / ABSENT / EXCUSED`, chấm nhanh cả lớp, cảnh báo đỏ và nút mời rời nhóm cho thành viên vắng quá 2 buổi.
+- `src/components/GroupAttendanceTab.jsx`: Tạo buổi điểm danh, chấm `PRESENT / ABSENT / EXCUSED`, chấm nhanh cả lớp, ghi chú lý do (`note`), xem **Ma trận tổng hợp**, **Xuất CSV (UTF-8 Excel)**, cảnh báo đỏ và nút mời rời nhóm cho thành viên vắng quá 2 buổi.
 - `src/components/GroupResourcesTab.jsx`: Kho tài liệu nội bộ nhóm và cơ chế bình chọn duyệt Public đạt ngưỡng >= 60%.
 
 ## 3. Quy tắc nghiệp vụ cốt lõi (Domain Rules)
@@ -63,6 +63,10 @@ Tài liệu ngữ cảnh kỹ thuật và nghiệp vụ dùng để bàn giao ch
 - **Cụm P1.1 (URL Routing & Hồ sơ / Quên mật khẩu):**
   - Đã tích hợp `react-router-dom` + `vercel.json` (SPA fallback) để F5 giữ nguyên trang, dùng Back/Forward trình duyệt và share link môn/nhóm trực tiếp; tự động chặn URL vào phòng nhóm chưa tham gia.
   - Đã thêm trang `ProfilePage` (`/profile`) sửa thông tin học vụ & đổi mật khẩu, và luồng `Quên mật khẩu` / `Đặt lại mật khẩu` (`/reset-password`) ở `Auth.jsx`.
+- **Cụm P1.2 (Điểm danh, Google Calendar RRULE & Gợi ý giờ rảnh chung):**
+  - Đã thêm RPC `public.get_group_common_availability(p_group_id)` (`20261225_p1_2_group_availability_rpc.sql`) trả về thống kê ẩn danh số thành viên rảnh/bận theo 3 buổi × 7 ngày, gắn mini-heatmap vào tab Poll của `GroupRoom.jsx`.
+  - Đã nâng cấp `GroupAttendanceTab.jsx`: ghi chú lý do (`attendance_records.note`), chế độ xem **Ma trận tổng hợp** và **Xuất CSV (UTF-8 BOM)**.
+  - Đã nâng cấp nút **Thêm vào Google Calendar** sinh chuẩn `dates` + `recur=RRULE:FREQ=WEEKLY;BYDAY=...` theo giờ Việt Nam (`Asia/Ho_Chi_Minh`).
 
 ## 5. Quy ước làm việc khi tiếp quản
 - Nếu yêu cầu mới thiếu dữ kiện quan trọng hoặc có điểm chưa rõ, cần hỏi trực tiếp để chốt trước khi sửa code/SQL.
