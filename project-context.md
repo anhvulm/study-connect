@@ -40,7 +40,7 @@ Tài liệu ngữ cảnh kỹ thuật và nghiệp vụ dùng để bàn giao ch
    - Bộ 20 tài khoản Demo đã nâng cấp in-place lên 8 số `26000001`–`26000020` (`Study@123`, mật khẩu giữ nguyên).
 2. **Phân quyền 3 cấp (`profiles.system_role`):**
    - `student`: Sinh viên tiêu chuẩn (tạo nhóm gửi đề xuất duyệt nếu chưa bật `auto_approve_groups`).
-   - `moderator`: Người kiểm duyệt / Mentor khóa trên (xét duyệt đề xuất nhóm, xử lý báo cáo vi phạm, tạo nhóm không cần chờ duyệt).
+   - `moderator`: Mentor / Kiểm duyệt (giữ nguyên mã vai trò `moderator` ở DB do Admin cấp, đồng nhất nhãn hiển thị là `Mentor / Kiểm duyệt`; xét duyệt đề xuất nhóm, xử lý báo cáo vi phạm, tạo nhóm không cần chờ duyệt; không duyệt thành viên ngang sang nhóm khác mà mình không quản lý).
    - `admin`: Quản trị viên hệ thống (toàn quyền: quản lý nhóm chính thức/tạm khóa/xóa/đổi trưởng nhóm, cấp/thu hồi quyền Kiểm duyệt, khóa quyền tạo nhóm tài khoản spam, chỉnh `system_settings`).
    - Tài khoản `admin` hiện có: `26120480` (Lâm Anh Vũ), `26120019` (Trần Thị Minh Ánh), Demo `26000002` (Trần Quốc Bảo).
    - Tài khoản `moderator` (Mentor) hiện có: `26000001`, `26000003`, `26000004`, `26000005`.
@@ -113,6 +113,12 @@ Tài liệu ngữ cảnh kỹ thuật và nghiệp vụ dùng để bàn giao ch
 - **Chặng 3:** ✅ Đã hoàn thành (`20261230`).
 - **Chặng 4:** ✅ Đã hoàn thành (`20261230`).
 - **Chặng 5 (Nghiệm thu & Commit):** ✅ Đã hoàn thành (`20261230`).
+- **Chặng 6 (`20261230` — Siết RLS duyệt thành viên & đồng nhất nhãn `Mentor / Kiểm duyệt`):**
+  - Migration `docs/migrations/20261230_phase6_tighten_member_approval_rls.sql` (đã áp dụng qua Supabase MCP):
+    - Siết policy `group_members_update_manager` chỉ cho `public.is_group_manager(group_id)` (bỏ `OR private.is_moderator_or_admin()` để `moderator` ngoài nhóm không thể duyệt thành viên vào nhóm của người khác, đồng bộ với policy `DELETE`).
+    - Cập nhật thông báo tự động trong `notify_profile_moderation_change()` sang `"Mentor / Kiểm duyệt"` và thu hồi `EXECUTE` trực tiếp khỏi `public, anon, authenticated`.
+  - Đồng nhất nhãn hiển thị `moderator` → `"Mentor / Kiểm duyệt"` tại `academic.js`, `Auth.jsx`, `AdminUsersTab.jsx`, `CourseGroupModal.jsx`, `CourseDetail.jsx`, `App.jsx`; đổi `"Vai trò tham gia Study Connect"` → `"Đối tượng học tập"` và `placeholder="26CNTT1"` → `"VD: Lớp sinh hoạt"` ở `Auth.jsx`.
+  - Kiểm chứng SQL thực tế trên nhóm `G001`: Mentor/Trưởng nhóm (`26000001`) = `true`, Admin (`26000002`) = `true`, Moderator ngoài nhóm (`26000003`) = `false`, SV (`26000006`, `26000007`) = `false`.
 
 ## 6. Quy ước làm việc khi tiếp quản
 - Luôn giữ khớp `props` giữa `App.jsx` -> `Navbar` / `CourseDetail` / `GroupRoom` / `AdminPage`.

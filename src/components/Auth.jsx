@@ -41,7 +41,7 @@ const DEMO_ACCOUNTS = [
     roleTone: 'admin',
   },
   {
-    label: 'Kiểm duyệt · Mentor',
+    label: 'Mentor / Kiểm duyệt',
     name: 'Nguyễn Minh Anh',
     mssv: '26000001',
     detail: 'Nhóm G001 · Vi tích phân 1B',
@@ -559,7 +559,7 @@ export default function Auth({ recoveryMode = false, onRecoveryComplete }) {
                 {/* Chọn vai trò Sinh viên / Mentor */}
                 <div>
                   <label className="block text-xs font-semibold text-slate-700 mb-1.5">
-                    Vai trò tham gia Study Connect
+                    Đối tượng học tập
                   </label>
                   <div className="grid grid-cols-2 gap-3">
                     <button
@@ -630,7 +630,7 @@ export default function Auth({ recoveryMode = false, onRecoveryComplete }) {
                       <input
                         id="auth-class"
                         type="text"
-                        placeholder="26CNTT1"
+                        placeholder="VD: Lớp sinh hoạt"
                         value={className}
                         onChange={(e) => setClassName(e.target.value)}
                         className="w-full px-3 py-2.5 bg-white border border-slate-300 rounded-lg text-sm text-slate-900 placeholder:text-slate-400 focus:outline-none focus:border-[#0f6cbf] focus:ring-2 focus:ring-[#0f6cbf]/15 transition uppercase"

@@ -163,7 +163,7 @@ export default function CourseGroupModal({
                 ? 'Nhóm sẽ được mở ngay (quyền Quản trị / Kiểm duyệt).'
                 : autoApprove
                 ? `Chế độ tự động duyệt đang bật · Đã tạo ${myLedGroupCount}/${maxGroupsPerStudent} nhóm.`
-                : `Đề xuất sẽ gửi Người kiểm duyệt / Quản trị viên phê duyệt trước khi mở tuyển · Đã tạo ${myLedGroupCount}/${maxGroupsPerStudent} nhóm.`}
+                : `Đề xuất sẽ gửi Mentor / Kiểm duyệt hoặc Quản trị viên phê duyệt trước khi mở tuyển · Đã tạo ${myLedGroupCount}/${maxGroupsPerStudent} nhóm.`}
             </span>
           </div>
         )}

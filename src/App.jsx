@@ -503,7 +503,7 @@ export default function App() {
     let warnText = ''
     if (isAdminPage && profile && !isModeratorOrAdminProfile(profile)) {
       navigate('/', { replace: true })
-      warnText = 'Chỉ Quản trị viên hoặc Người kiểm duyệt mới có quyền truy cập trang Quản trị.'
+      warnText = 'Chỉ Quản trị viên hoặc Mentor / Kiểm duyệt mới có quyền truy cập trang Quản trị.'
     } else if (activeCourseCode && !selectedCourse) {
       navigate('/courses', { replace: true })
       warnText = `Không tìm thấy học phần "${decodeURIComponent(activeCourseCode)}".`

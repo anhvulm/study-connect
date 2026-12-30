@@ -92,9 +92,7 @@ export function isModeratorOrAdminProfile(profile) {
 
 export function getSystemRoleLabel(profile) {
   if (profile?.system_role === SYSTEM_ROLES.ADMIN) return 'Quản trị viên'
-  if (profile?.system_role === SYSTEM_ROLES.MODERATOR) {
-    return profile?.is_senior ? 'Kiểm duyệt · Mentor' : 'Người kiểm duyệt'
-  }
+  if (profile?.system_role === SYSTEM_ROLES.MODERATOR) return 'Mentor / Kiểm duyệt'
   if (profile?.is_senior) return 'Mentor'
   return 'Sinh viên'
 }

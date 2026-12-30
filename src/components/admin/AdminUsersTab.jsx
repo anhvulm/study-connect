@@ -88,9 +88,9 @@ export default function AdminUsersTab({
   const handleRoleChange = (targetUser, nextRole) => {
     const granting = nextRole === 'moderator'
     setConfirmState({
-      title: granting ? 'Cấp quyền Người kiểm duyệt?' : 'Thu hồi quyền Người kiểm duyệt?',
+      title: granting ? 'Cấp quyền Mentor / Kiểm duyệt?' : 'Thu hồi quyền Mentor / Kiểm duyệt?',
       description: granting
-        ? `Cấp quyền Người kiểm duyệt cho ${targetUser.full_name} (${targetUser.mssv || 'N/A'}) để xét duyệt nhóm và xử lý báo cáo?`
+        ? `Cấp quyền Mentor / Kiểm duyệt cho ${targetUser.full_name} (${targetUser.mssv || 'N/A'}) để xét duyệt nhóm và xử lý báo cáo?`
         : `Chuyển ${targetUser.full_name} về quyền Sinh viên tiêu chuẩn?`,
       confirmText: granting ? 'Cấp quyền' : 'Thu hồi quyền',
       tone: granting ? 'primary' : 'warn',
@@ -107,8 +107,8 @@ export default function AdminUsersTab({
         }
         showToast?.(
           granting
-            ? `Đã cấp quyền Kiểm duyệt cho ${targetUser.full_name}.`
-            : `Đã thu hồi quyền Kiểm duyệt của ${targetUser.full_name}.`
+            ? `Đã cấp quyền Mentor / Kiểm duyệt cho ${targetUser.full_name}.`
+            : `Đã thu hồi quyền Mentor / Kiểm duyệt của ${targetUser.full_name}.`
         )
         await onReload?.()
       },
@@ -211,7 +211,7 @@ export default function AdminUsersTab({
           {[
             { id: 'all', label: 'Tất cả', count: counts.all },
             { id: 'admin', label: 'Quản trị viên', count: counts.admin },
-            { id: 'moderator', label: 'Người kiểm duyệt', count: counts.moderator },
+            { id: 'moderator', label: 'Mentor / Kiểm duyệt', count: counts.moderator },
             { id: 'student', label: 'Sinh viên', count: counts.student },
             { id: 'restricted', label: 'Bị hạn chế', count: counts.restricted },
           ].map((item) => (
@@ -502,7 +502,7 @@ export default function AdminUsersTab({
                       className="inline-flex items-center gap-1.5 px-3 py-2 rounded-lg border border-amber-300 bg-amber-50 hover:bg-amber-100 text-amber-800 text-xs font-semibold cursor-pointer"
                     >
                       <Award className="w-3.5 h-3.5" />
-                      <span>Thu hồi quyền Kiểm duyệt</span>
+                      <span>Thu hồi quyền Mentor / Kiểm duyệt</span>
                     </button>
                   ) : (
                     <button
@@ -512,7 +512,7 @@ export default function AdminUsersTab({
                       className="inline-flex items-center gap-1.5 px-3 py-2 rounded-lg bg-indigo-600 hover:bg-indigo-700 text-white text-xs font-semibold cursor-pointer"
                     >
                       <ShieldCheck className="w-3.5 h-3.5" />
-                      <span>Cấp quyền Kiểm duyệt</span>
+                      <span>Cấp quyền Mentor / Kiểm duyệt</span>
                     </button>
                   )}
 

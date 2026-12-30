@@ -531,7 +531,7 @@ export default function CourseDetail({
       type: 'info',
       text:
         createdGroup.approval_status === 'PENDING'
-          ? 'Đã gửi đề xuất tạo nhóm! Nhóm sẽ mở sau khi Người kiểm duyệt / Quản trị viên duyệt.'
+          ? 'Đã gửi đề xuất tạo nhóm! Nhóm sẽ mở sau khi Mentor / Kiểm duyệt hoặc Quản trị viên duyệt.'
           : 'Đã tạo nhóm ôn tập mới thành công!',
     })
     await fetchCourseData()
