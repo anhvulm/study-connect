@@ -436,7 +436,7 @@ export default function Auth({ recoveryMode = false, onRecoveryComplete }) {
                 : isForgot
                 ? 'Nhập email @student.hcmus.edu.vn để nhận liên kết đặt lại mật khẩu.'
                 : isRegister
-                ? 'Dùng email @student.hcmus.edu.vn (8 số MSSV hoặc 10 số).'
+                ? 'Dùng email sinh viên @student.hcmus.edu.vn (MSSV 8 số).'
                 : 'Dùng Email sinh viên HCMUS hoặc chọn nhanh tài khoản Demo bên dưới.'}
             </p>
           </div>

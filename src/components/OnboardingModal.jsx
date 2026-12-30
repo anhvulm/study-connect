@@ -1,4 +1,5 @@
 import { useEffect, useState } from 'react'
+import { isModeratorOrAdminProfile } from '../constants/academic'
 import {
   BookmarkCheck,
   Users,
@@ -32,22 +33,23 @@ const STEPS = [
     iconBg: 'bg-amber-50 text-amber-700 border-amber-200',
     title: 'Quản lý lịch bận & Mốc thời gian',
     description:
-      'Đánh dấu khung giờ bận tại Trang tổng quan để hệ thống tự cảnh báo trùng giờ và hiển thị trên Mốc thời gian.',
-    chips: ['Cảnh báo trùng lịch', 'Lưới tuần 3 buổi × 7 ngày', 'Lịch tháng tự động'],
+      'Đánh dấu khung giờ bận tại Trang tổng quan để hệ thống tự cảnh báo trùng giờ, hoặc dùng mục "Đề xuất khoảng thời gian rảnh" trong phòng nhóm.',
+    chips: ['Cảnh báo trùng lịch', 'Đề xuất lịch rảnh', 'Lịch tháng tự động'],
   },
   {
     icon: FileText,
     iconBg: 'bg-indigo-50 text-indigo-700 border-indigo-200',
     title: 'Học nhóm, điểm danh & Tài liệu',
     description:
-      'Thảo luận trực tuyến, theo dõi điểm danh và chia sẻ tài liệu trong phòng nhóm (đạt ≥ 60% đồng ý sẽ tự công khai ra kho môn).',
-    chips: ['Chat Realtime', 'Xuất CSV điểm danh', 'Bình chọn Public ≥ 60%'],
+      'Thảo luận trực tuyến, theo dõi điểm danh, chia sẻ tài liệu (≥ 60% đồng ý tự Public) và dùng nút Báo cáo vi phạm nếu gặp nội dung không phù hợp.',
+    chips: ['Chat Realtime', 'Xuất CSV điểm danh', 'Báo cáo vi phạm'],
     note: 'Mở lại hướng dẫn bất cứ lúc nào qua nút ? ở góc dưới phải.',
   },
 ]
 
-export default function OnboardingModal({ onClose }) {
+export default function OnboardingModal({ profile = null, onClose }) {
   const [step, setStep] = useState(0)
+  const isModOrAdmin = isModeratorOrAdminProfile(profile)
   const totalSteps = STEPS.length
   const current = STEPS[step]
   const StepIcon = current.icon
@@ -134,8 +136,13 @@ export default function OnboardingModal({ onClose }) {
           </div>
 
           {current.note && (
-            <div className="p-3 rounded-xl bg-slate-50 border border-slate-200 text-xs text-slate-600">
-              {current.note}
+            <div className="p-3 rounded-xl bg-slate-50 border border-slate-200 text-xs text-slate-600 space-y-1.5">
+              <div>{current.note}</div>
+              {isModOrAdmin && (
+                <div className="text-indigo-700 font-medium">
+                  Bạn có quyền mở mục Quản trị / Kiểm duyệt (/admin) trên thanh điều hướng để duyệt đề xuất nhóm và xử lý báo cáo.
+                </div>
+              )}
             </div>
           )}
 

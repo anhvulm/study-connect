@@ -119,6 +119,12 @@ Tài liệu ngữ cảnh kỹ thuật và nghiệp vụ dùng để bàn giao ch
     - Cập nhật thông báo tự động trong `notify_profile_moderation_change()` sang `"Mentor / Kiểm duyệt"` và thu hồi `EXECUTE` trực tiếp khỏi `public, anon, authenticated`.
   - Đồng nhất nhãn hiển thị `moderator` → `"Mentor / Kiểm duyệt"` tại `academic.js`, `Auth.jsx`, `AdminUsersTab.jsx`, `CourseGroupModal.jsx`, `CourseDetail.jsx`, `App.jsx`; đổi `"Vai trò tham gia Study Connect"` → `"Đối tượng học tập"` và `placeholder="26CNTT1"` → `"VD: Lớp sinh hoạt"` ở `Auth.jsx`.
   - Kiểm chứng SQL thực tế trên nhóm `G001`: Mentor/Trưởng nhóm (`26000001`) = `true`, Admin (`26000002`) = `true`, Moderator ngoài nhóm (`26000003`) = `false`, SV (`26000006`, `26000007`) = `false`.
+- **Chặng 7 (`20261230` — Hoàn thiện UX còn tồn, seed demo `/admin` & soạn migration gộp RLS):**
+  - `src/App.jsx`: thu gọn Hero banner Trang chủ (`py-5 sm:py-6`, tiêu đề `text-xl sm:text-2xl`) để hiện trọn hơn khối **Mốc thời gian** ngay khung nhìn đầu tiên trên laptop `1280×800`; truyền `profile` vào `OnboardingModal`.
+  - `src/components/OnboardingModal.jsx`: bổ sung nhắc gọn `"Đề xuất khoảng thời gian rảnh"` (bước 3), **Báo cáo vi phạm** (bước 4) và dòng gợi ý `/admin` riêng cho tài khoản `admin`/`moderator`.
+  - `src/components/Auth.jsx`: rút gọn câu phụ tab Đăng ký thành `"Dùng email sinh viên @student.hcmus.edu.vn (MSSV 8 số)."` (vẫn giữ hỗ trợ 8 & 10 số ở tầng xử lý).
+  - Seed dữ liệu demo sạch trên Supabase (`epjcdonizzpqurqhtcvd`): gắn `is_official = true` cho `G001` & `G002`, bật `requires_member_approval = true` cho `G002` + `26000006` (`PENDING`), thêm `2` đề xuất nhóm `PENDING` (`26000007` môn `CSC10012`, `26000008` môn `MTH00045`) và `1` báo cáo `PENDING` (`26000009` trên `G005`).
+  - Đã lưu file migration `docs/migrations/20261230_phase7_consolidate_rls_policies.sql` (gộp 4 cảnh báo `multiple_permissive_policies`); **chờ chạy thủ công** trên Supabase SQL Editor cùng câu lệnh dọn `[E2E-TEST]` vì MCP client tự hủy xác nhận thao tác `DROP POLICY` / `DELETE` (chưa cập nhật `docs/schema.md` cho phần `phase7` cho đến khi migration được chạy thật).
 
 ## 6. Quy ước làm việc khi tiếp quản
 - Luôn giữ khớp `props` giữa `App.jsx` -> `Navbar` / `CourseDetail` / `GroupRoom` / `AdminPage`.

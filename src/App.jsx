@@ -1041,28 +1041,28 @@ export default function App() {
                   <path d="M770,320 L920,165 L1080,320 Z" fill="#38bdf8" opacity="0.08" />
                 </svg>
 
-                <div className="relative z-10 px-6 sm:px-10 py-10 sm:py-12 flex flex-col md:flex-row md:items-end justify-between gap-6">
+                <div className="relative z-10 px-6 sm:px-8 py-5 sm:py-6 flex flex-col md:flex-row md:items-end justify-between gap-4">
                   <div className="max-w-2xl">
-                    <div className="inline-flex items-center gap-2 px-3 py-1 rounded-full bg-white/12 border border-white/20 text-xs font-medium text-sky-100 mb-4">
+                    <div className="inline-flex items-center gap-2 px-3 py-0.5 rounded-full bg-white/12 border border-white/20 text-xs font-medium text-sky-100 mb-2.5">
                       {courses.length} Học phần HCMUS · HK1 2026–2027
                     </div>
-                    <h2 className="text-2xl sm:text-3xl font-bold leading-snug tracking-tight">
+                    <h2 className="text-xl sm:text-2xl font-bold leading-snug tracking-tight">
                       Không gian kết nối học nhóm &amp; cố vấn toàn trường HCMUS
                     </h2>
-                    <p className="text-sm sm:text-[15px] text-sky-100/95 mt-3 leading-relaxed">
+                    <p className="text-xs sm:text-sm text-sky-100/95 mt-1.5 leading-relaxed">
                       Đăng ký học phần, ghép nhóm đúng lịch và học cùng Mentor khóa trên.
                     </p>
-                    <div className="flex flex-wrap gap-3 mt-6">
+                    <div className="flex flex-wrap gap-2.5 mt-4">
                       <button
                         onClick={() => handleNavigate('courses')}
-                        className="px-4 py-2.5 rounded-lg bg-white text-[#004494] hover:bg-sky-50 font-semibold text-sm transition cursor-pointer inline-flex items-center gap-2 shadow-xs"
+                        className="px-4 py-2 rounded-lg bg-white text-[#004494] hover:bg-sky-50 font-semibold text-sm transition cursor-pointer inline-flex items-center gap-2 shadow-xs"
                       >
                         <span>Khám phá {courses.length} môn học</span>
                         <ArrowRight className="w-4 h-4" />
                       </button>
                       <button
                         onClick={() => handleNavigate('dashboard')}
-                        className="px-4 py-2.5 rounded-lg bg-white/12 hover:bg-white/20 border border-white/30 text-white font-medium text-sm transition cursor-pointer inline-flex items-center gap-2"
+                        className="px-4 py-2 rounded-lg bg-white/12 hover:bg-white/20 border border-white/30 text-white font-medium text-sm transition cursor-pointer inline-flex items-center gap-2"
                       >
                         <Calendar className="w-4 h-4" />
                         <span>Quản lý lịch bận</span>
@@ -1070,7 +1070,7 @@ export default function App() {
                     </div>
                   </div>
 
-                  <div className="self-start md:self-end px-4 py-2 rounded-xl bg-white/12 backdrop-blur-xs border border-white/20 text-sm font-bold tracking-wide">
+                  <div className="self-start md:self-end px-3.5 py-1.5 rounded-xl bg-white/12 backdrop-blur-xs border border-white/20 text-xs sm:text-sm font-bold tracking-wide">
                     We <span className="text-rose-400">♥</span> Study Connect
                   </div>
                 </div>
@@ -1664,7 +1664,7 @@ export default function App() {
         </button>
       </div>
 
-      {showOnboarding && <OnboardingModal onClose={handleCloseOnboarding} />}
+      {showOnboarding && <OnboardingModal profile={profile} onClose={handleCloseOnboarding} />}
     </div>
   )
 }
