@@ -124,7 +124,7 @@ Tài liệu ngữ cảnh kỹ thuật và nghiệp vụ dùng để bàn giao ch
   - `src/components/OnboardingModal.jsx`: bổ sung nhắc gọn `"Đề xuất khoảng thời gian rảnh"` (bước 3), **Báo cáo vi phạm** (bước 4) và dòng gợi ý `/admin` riêng cho tài khoản `admin`/`moderator`.
   - `src/components/Auth.jsx`: rút gọn câu phụ tab Đăng ký thành `"Dùng email sinh viên @student.hcmus.edu.vn (MSSV 8 số)."` (vẫn giữ hỗ trợ 8 & 10 số ở tầng xử lý).
   - Seed dữ liệu demo sạch trên Supabase (`epjcdonizzpqurqhtcvd`): gắn `is_official = true` cho `G001` & `G002`, bật `requires_member_approval = true` cho `G002` + `26000006` (`PENDING`), thêm `2` đề xuất nhóm `PENDING` (`26000007` môn `CSC10012`, `26000008` môn `MTH00045`) và `1` báo cáo `PENDING` (`26000009` trên `G005`).
-  - Đã lưu file migration `docs/migrations/20261230_phase7_consolidate_rls_policies.sql` (gộp 4 cảnh báo `multiple_permissive_policies`); **chờ chạy thủ công** trên Supabase SQL Editor cùng câu lệnh dọn `[E2E-TEST]` vì MCP client tự hủy xác nhận thao tác `DROP POLICY` / `DELETE` (chưa cập nhật `docs/schema.md` cho phần `phase7` cho đến khi migration được chạy thật).
+  - Đã áp dụng migration `docs/migrations/20261230_phase7_consolidate_rls_policies.sql` và dọn sạch toàn bộ bản ghi `[E2E-TEST]` trên Supabase (`e2e_groups = 0`, `e2e_reports = 0`, `e2e_logs = 0`, `groups_total = 9`, `groups_pending = 2`, `reports_pending = 1`, `pending_members = 1`). Cảnh báo `multiple_permissive_policies` giảm từ **`4 → 0`**. Đã đồng bộ `docs/schema.md`. (`auth_leaked_password_protection` đang `DISABLED` do dự án chạy gói Supabase Free.)
 
 ## 6. Quy ước làm việc khi tiếp quản
 - Luôn giữ khớp `props` giữa `App.jsx` -> `Navbar` / `CourseDetail` / `GroupRoom` / `AdminPage`.
