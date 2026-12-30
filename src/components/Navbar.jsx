@@ -28,6 +28,9 @@ import {
   HelpCircle,
   ShieldCheck,
   Flag,
+  Menu,
+  Home,
+  LayoutDashboard,
 } from 'lucide-react'
 
 function getInitials(name) {
@@ -67,7 +70,7 @@ export default function Navbar({
   onOpenOnboarding,
   enrolledCourseIds = new Set(),
 }) {
-  const [openPanel, setOpenPanel] = useState(null) // 'notif' | 'groups' | 'user' | null
+  const [openPanel, setOpenPanel] = useState(null) // 'mobileNav' | 'notif' | 'groups' | 'user' | null
   const [commandOpen, setCommandOpen] = useState(false)
   const [quickSearch, setQuickSearch] = useState('')
   const [activeIndex, setActiveIndex] = useState(0)
@@ -230,13 +233,52 @@ export default function Navbar({
     setOpenPanel((prev) => (prev === name ? null : name))
   }
 
+  const navItems = useMemo(
+    () => [
+      { id: 'home', label: 'Trang chủ', Icon: Home },
+      { id: 'dashboard', label: 'Trang tổng quan', Icon: LayoutDashboard },
+      { id: 'courses', label: 'Khóa học của tôi', Icon: BookOpen },
+      ...(isModeratorOrAdminProfile(profile)
+        ? [
+            {
+              id: 'admin',
+              label: isAdminProfile(profile) ? 'Quản trị' : 'Kiểm duyệt',
+              Icon: ShieldCheck,
+            },
+          ]
+        : []),
+    ],
+    [profile]
+  )
+
+  const isNavItemActive = (itemId) =>
+    selectedCourse ? itemId === 'courses' : activeNav === itemId
+
   return (
     <>
       <header ref={navRef} className="bg-[#004494] text-white sticky top-0 z-40 shadow-sm">
         <div className="max-w-[1320px] mx-auto px-4 sm:px-6 h-[58px] flex items-center justify-between gap-2 sm:gap-4">
-          {/* Trái: Biểu trưng + 3 tab điều hướng */}
-          <div className="flex items-center gap-3 sm:gap-6 h-full min-w-0 flex-1">
+          {/* Trái: Nút menu mobile/tablet + Biểu trưng + Điều hướng desktop */}
+          <div className="flex items-center gap-2 sm:gap-3 lg:gap-6 h-full min-w-0 flex-1">
             <button
+              type="button"
+              onClick={() => togglePanel('mobileNav')}
+              aria-label={openPanel === 'mobileNav' ? 'Đóng menu điều hướng' : 'Mở menu điều hướng'}
+              aria-expanded={openPanel === 'mobileNav'}
+              aria-controls="mobile-primary-nav"
+              className={`lg:hidden p-2 -ml-1.5 rounded-lg transition cursor-pointer shrink-0 ${
+                openPanel === 'mobileNav' ? 'bg-white/20 text-white' : 'text-white/90 hover:bg-white/15 hover:text-white'
+              }`}
+            >
+              {openPanel === 'mobileNav' ? (
+                <X className="w-5 h-5" />
+              ) : (
+                <Menu className="w-5 h-5" />
+              )}
+            </button>
+
+            <button
+              type="button"
               onClick={() => {
                 setOpenPanel(null)
                 onNavigate('home')
@@ -244,30 +286,27 @@ export default function Navbar({
               className="flex items-center gap-2.5 cursor-pointer shrink-0"
               title="Study Connect — Trang chủ"
             >
-              <div className="flex flex-col leading-[0.88] font-black tracking-tighter text-white text-[15px] border-r border-white/25 pr-2.5">
+              <div className="flex flex-col leading-[0.88] font-black tracking-tighter text-white text-[15px] lg:border-r lg:border-white/25 lg:pr-2.5">
                 <span>STUDY</span>
                 <span className="text-[11px] font-bold tracking-widest text-sky-200">CONNECT</span>
               </div>
             </button>
 
-            <nav className="flex items-center h-full gap-0.5 sm:gap-1 text-[13px] sm:text-[14px] min-w-0 overflow-x-auto [scrollbar-width:none] [&::-webkit-scrollbar]:hidden">
-              {[
-                { id: 'home', label: 'Trang chủ' },
-                { id: 'dashboard', label: 'Trang tổng quan' },
-                { id: 'courses', label: 'Khóa học của tôi' },
-                ...(isModeratorOrAdminProfile(profile)
-                  ? [{ id: 'admin', label: isAdminProfile(profile) ? 'Quản trị' : 'Kiểm duyệt' }]
-                  : []),
-              ].map((item) => {
-                const isActive = selectedCourse ? item.id === 'courses' : activeNav === item.id
+            <nav
+              aria-label="Điều hướng chính"
+              className="hidden lg:flex items-center h-full gap-1 text-[14px] min-w-0"
+            >
+              {navItems.map((item) => {
+                const isActive = isNavItemActive(item.id)
                 return (
                   <button
+                    type="button"
                     key={item.id}
                     onClick={() => {
                       setOpenPanel(null)
                       onNavigate(item.id)
                     }}
-                    className={`relative h-full px-2 sm:px-3 flex items-center font-medium whitespace-nowrap transition cursor-pointer ${
+                    className={`relative h-full px-3 flex items-center font-medium whitespace-nowrap transition cursor-pointer ${
                       isActive ? 'text-white' : 'text-white/85 hover:text-white hover:bg-white/10'
                     }`}
                   >
@@ -319,7 +358,7 @@ export default function Navbar({
               </button>
 
               {openPanel === 'notif' && (
-                <div className="absolute right-0 mt-2.5 w-[345px] sm:w-[385px] bg-white text-slate-800 border border-slate-200 rounded-xl shadow-2xl overflow-hidden z-50 animate-fade-in">
+                <div className="fixed inset-x-3 top-[66px] sm:absolute sm:inset-x-auto sm:right-0 sm:top-auto sm:mt-2.5 sm:w-[385px] bg-white text-slate-800 border border-slate-200 rounded-xl shadow-2xl overflow-hidden z-50 animate-fade-in">
                   <div className="px-4 py-3 border-b border-slate-200 flex items-center justify-between gap-2 bg-white">
                     <div className="flex items-center gap-2">
                       <span className="font-semibold text-[15px] text-slate-900">Các thông báo</span>
@@ -465,7 +504,7 @@ export default function Navbar({
               </button>
 
               {openPanel === 'groups' && (
-                <div className="absolute right-0 mt-2.5 w-80 bg-white text-slate-800 border border-slate-200 rounded-xl shadow-2xl overflow-hidden z-50 animate-fade-in">
+                <div className="fixed inset-x-3 top-[66px] sm:absolute sm:inset-x-auto sm:right-0 sm:top-auto sm:mt-2.5 sm:w-80 bg-white text-slate-800 border border-slate-200 rounded-xl shadow-2xl overflow-hidden z-50 animate-fade-in">
                   <div className="px-4 py-3 border-b border-slate-200 flex items-center justify-between">
                     <span className="font-semibold text-[15px] text-slate-900">Nhóm của tôi</span>
                     <span className="text-xs text-[#0f6cbf] font-semibold tabular-nums">
@@ -523,7 +562,7 @@ export default function Navbar({
               </button>
 
               {openPanel === 'user' && (
-                <div className="absolute right-0 mt-2.5 w-72 bg-white text-slate-800 border border-slate-200 rounded-xl shadow-2xl overflow-hidden z-50 animate-fade-in">
+                <div className="absolute right-0 mt-2.5 w-72 max-w-[calc(100vw-1.5rem)] bg-white text-slate-800 border border-slate-200 rounded-xl shadow-2xl overflow-hidden z-50 animate-fade-in">
                   <div className="p-4 border-b border-slate-200 bg-slate-50/80">
                     <div className="font-semibold text-sm text-slate-900">{profile?.full_name || 'Sinh viên'}</div>
                     <div className="text-xs text-slate-500 mt-0.5 truncate">{session.user.email}</div>
@@ -615,6 +654,45 @@ export default function Navbar({
             </div>
           </div>
         </div>
+
+        {/* Menu điều hướng xổ xuống cho mobile & tablet (< 1024px) */}
+        {openPanel === 'mobileNav' && (
+          <nav
+            id="mobile-primary-nav"
+            aria-label="Điều hướng di động"
+            className="lg:hidden border-t border-white/15 bg-[#003a80] shadow-xl animate-fade-in"
+          >
+            <div className="max-w-[1320px] mx-auto px-4 sm:px-6 py-2.5 space-y-1">
+              {navItems.map((item) => {
+                const isActive = isNavItemActive(item.id)
+                const ItemIcon = item.Icon
+                return (
+                  <button
+                    type="button"
+                    key={item.id}
+                    onClick={() => {
+                      setOpenPanel(null)
+                      onNavigate(item.id)
+                    }}
+                    className={`w-full flex items-center justify-between gap-2.5 px-3 py-2.5 rounded-lg text-[14px] transition cursor-pointer ${
+                      isActive
+                        ? 'bg-white/18 text-white font-semibold'
+                        : 'text-white/85 hover:bg-white/10 hover:text-white font-medium'
+                    }`}
+                  >
+                    <span className="flex items-center gap-2.5">
+                      <ItemIcon className="w-4 h-4 shrink-0 text-sky-200" />
+                      <span>{item.label}</span>
+                    </span>
+                    {isActive && (
+                      <span className="w-1.5 h-1.5 rounded-full bg-sky-200 shrink-0" />
+                    )}
+                  </button>
+                )
+              })}
+            </div>
+          </nav>
+        )}
       </header>
 
       {/* BẢNG TÌM KIẾM NHANH COMMAND PALETTE (CTRL + K) */}
