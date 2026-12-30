@@ -1,6 +1,6 @@
-# Study Connect — FIT · HCMUS
+# Study Connect — HCMUS
 
-Nền tảng kết nối học nhóm, quản lý lịch bận, điểm danh chuyên cần và chia sẻ tài liệu / kinh nghiệm khóa trên dành riêng cho sinh viên **Khoa Công nghệ Thông tin — Trường ĐH Khoa học Tự nhiên (HCMUS)**.
+Nền tảng kết nối học nhóm, quản lý lịch bận, điểm danh chuyên cần và chia sẻ tài liệu / kinh nghiệm khóa trên dành cho **toàn bộ sinh viên Trường ĐH Khoa học Tự nhiên, ĐHQG-HCM (HCMUS)** (9 Khoa / 24 Ngành).
 
 ## Tech Stack
 - **Frontend:** React 19 + Vite 8 + Tailwind CSS v4 + `react-router-dom` + `lucide-react`
@@ -8,24 +8,27 @@ Nền tảng kết nối học nhóm, quản lý lịch bận, điểm danh chuy
 - **Deploy:** Vercel (SPA rewrite cấu hình tại `vercel.json`)
 
 ## Tính năng chính
-1. **Xác thực chuẩn sinh viên FIT · HCMUS & Hồ sơ cá nhân (`/profile`, `/reset-password`):**
-   - Đăng ký bắt buộc email Outlook trường chuẩn 10 số (`[8 số MSSV][2 số cuối CCCD]@student.hcmus.edu.vn`), tự trích xuất khóa cứng 8 số MSSV (`UNIQUE`).
-   - Hỗ trợ song song đăng nhập nhanh cho bộ tài khoản Demo 6 số (`Study@123`), Quên mật khẩu & Đổi mật khẩu.
-   - Chỉnh sửa thông tin học vụ (họ tên, khóa `K26`–`K22`, lớp, ngành/chuyên ngành, môn phụ trách Mentor) trong khi MSSV/vai trò được bảo vệ bởi DB trigger.
-2. **20 học phần chuẩn HCMUS & Đăng ký học phần (`/courses`, `/courses/:courseCode`):**
-   - Phân nhóm theo 6 đơn vị, mỗi môn có 3 giảng viên (SV chọn GV lớp mình học) và đề cương 5 chương.
-   - Tìm kiếm nhanh toàn cục `Ctrl + K` theo tên môn, mã môn, khoa, giảng viên và nhóm.
-   - Bắt buộc đăng ký học phần (`course_enrollments`) trước khi tạo/vào nhóm; chặn hủy môn khi còn ở trong nhóm (khóa cả ở Frontend lẫn DB trigger).
-3. **Lịch bận cá nhân & Phát hiện xung đột (`/dashboard`):**
-   - Lưới 3 buổi × 7 ngày, tự động đối chiếu trùng giờ với các nhóm đang học và nhóm dự kiến tham gia.
-   - Lịch tháng và Mốc thời gian đồng bộ trực tiếp từ lịch học nhóm.
-4. **Phòng học nhóm (`/courses/:courseCode/groups/:groupId`):**
-   - **Sức chứa & Phân quyền:** Tối đa 80 SV/nhóm (`max_members` trong `[2, 80]`), tách Mentor khỏi sức chứa sinh viên; Mentor hỗ trợ nhóm có quyền quản trị lịch, điểm danh và kỷ luật.
-   - **Bình chọn lịch (Poll) & Gợi ý giờ rảnh chung:** Heatmap ẩn danh tổng hợp qua RPC `get_group_common_availability`, chốt lịch chính thức và xuất link **Google Calendar** chuẩn múi giờ VN + lặp hàng tuần (`RRULE`).
-   - **Điểm danh chuyên cần:** Chấm `PRESENT / ABSENT / EXCUSED`, chấm hàng loạt, ghi chú lý do (`note`), xem **Ma trận tổng hợp**, **Xuất CSV (UTF-8 Excel)**, cảnh báo đỏ và mời rời nhóm khi `ABSENT > 2`.
-   - **Thảo luận nhóm:** Chat tức thời qua **Supabase Realtime**.
-   - **Kho tài liệu & Duyệt Public >= 60%:** Hỗ trợ cả **upload file trực tiếp ≤ 15 MB** (Supabase Storage `study-resources`) và dán link ngoài; tài liệu nhóm mặc định nội bộ và tự động Public ra kho môn khi đạt `>= 60%` đồng ý qua DB trigger.
-   - **Thông báo cá nhân Realtime:** Tự động thông báo khi có thành viên mới, nhóm chốt lịch, bị chấm vắng/vượt ngưỡng 2 buổi, hoặc tài liệu chờ/đạt duyệt Public 60%.
+1. **Xác thực chuẩn sinh viên HCMUS & Hồ sơ cá nhân (`/profile`, `/reset-password`):**
+   - Chấp nhận email Outlook trường `@student.hcmus.edu.vn` cả **8 chữ số** (`26000001@...`) lẫn **10 chữ số** (`8 số MSSV + 2 số cuối CCCD@...`), tự trích xuất khóa cứng 8 số MSSV (`UNIQUE`).
+   - Hỗ trợ điền nhanh 3 tài khoản Demo 8 số đại diện đủ 3 vai trò từ bộ `26000001`–`26000020` (`Study@123`), Quên mật khẩu & Đổi mật khẩu.
+   - Chỉnh sửa thông tin học vụ (họ tên, khóa `K26`–`K22`, lớp, ngành học theo 9 Khoa / 24 Ngành HCMUS, chuyên ngành, môn phụ trách Mentor) trong khi MSSV/vai trò hệ thống được bảo vệ bởi DB trigger.
+2. **Phân quyền 3 cấp, Kiểm duyệt nhóm & Trang Quản trị (`/admin`):**
+   - 3 vai trò hệ thống trên `profiles.system_role`: **Sinh viên** (`student`), **Người kiểm duyệt** (`moderator`), **Quản trị viên** (`admin`).
+   - Luồng đề xuất tạo nhóm: tự động kiểm tra khóa tạo nhóm (`can_create_group`), từ khóa cấm và giới hạn nhóm từ `system_settings` qua DB trigger; nhóm hỗ trợ công tắc **duyệt thành viên mới** (`requires_member_approval`), nhãn chính thức (`is_official`) và tạm khóa (`is_locked`).
+   - Hệ thống **báo cáo vi phạm** (`reports`) cho nhóm học, tin nhắn, tài liệu và bài chia sẻ.
+   - Trang `/admin` (code-splitting riêng) gồm 7 tab: **Tổng quan** (4 KPI + biểu đồ SVG tăng trưởng nhóm), **Xét duyệt**, **Nhóm học** (lập nhóm chính thức, gắn/gỡ nhãn, khóa/mở khóa, đổi trưởng nhóm, xóa), **Thành viên** (tra cứu hồ sơ nhóm, phân quyền kiểm duyệt, khóa tạo nhóm, gửi nhắc nhở), **Báo cáo** (xem bằng chứng trực tiếp, cảnh cáo, xóa nội dung & file Storage, đóng/khóa nhóm), **Cài đặt** (`system_settings`) và **Nhật ký** (`audit_logs`).
+3. **Trang chủ tối giản, 20 học phần HCMUS & Hướng dẫn người mới:**
+   - Trang chủ hiển thị đúng thứ tự: **Mốc thời gian → Các môn đã đăng ký → Các học phần truy cập gần đây**; tích hợp popup **Hướng dẫn sử dụng 4 bước** (`OnboardingModal`) cho người dùng mới.
+   - 20 học phần thật thuộc 6 đơn vị (`CNTT`, `Toán - Tin học`, `Vật lý - VLKT`, `Hóa học`, `Sinh học`, `Thỉnh giảng PLĐC`), mỗi môn 3 giảng viên và đề cương 5 chương.
+   - Vào nhóm / tạo nhóm **1 chạm** khi chưa đăng ký môn (tự xác nhận đăng ký học phần kèm tham gia/đề xuất nhóm); chặn hủy môn khi còn ở trong nhóm hoặc còn yêu cầu chờ duyệt.
+   - Tìm kiếm nhanh toàn cục theo tên môn, mã môn, khoa, giảng viên và nhóm.
+4. **Lịch bận cá nhân & Phòng học nhóm (`/dashboard`, `/courses/:courseCode/groups/:groupId`):**
+   - Lưới lịch bận 3 buổi × 7 ngày, tự động đối chiếu trùng giờ với các nhóm đang học và nhóm dự kiến tham gia; lịch tháng và Mốc thời gian đồng bộ trực tiếp.
+   - **Sức chứa & Duyệt thành viên:** Tối đa 80 SV/nhóm (`max_members` trong `[2, 80]`), tách Mentor khỏi sức chứa; khu vực duyệt/từ chối yêu cầu `PENDING` ngay trong phòng nhóm.
+   - **Đề xuất khoảng thời gian rảnh & Poll:** Bảng 3 buổi × 7 ngày cho phép chọn ô → chỉnh giờ → bấm gửi (hỗ trợ nhập tự do); thống kê đề xuất nổi bật giúp Mentor/Trưởng nhóm chốt lịch phù hợp nhất và xuất link **Google Calendar** chuẩn múi giờ VN + lặp hàng tuần (`RRULE`).
+   - **Điểm danh chuyên cần:** Chấm `PRESENT / ABSENT / EXCUSED`, chấm hàng loạt, ghi chú lý do, **Ma trận tổng hợp**, **Xuất CSV (UTF-8 Excel)**, cảnh báo đỏ và mời rời nhóm khi `ABSENT > 2`.
+   - **Thảo luận nhóm & Thông báo Realtime:** Chat tức thời và chuông thông báo cá nhân hóa qua **Supabase Realtime**.
+   - **Kho tài liệu & Duyệt Public ≥ 60%:** Hỗ trợ upload file trực tiếp ≤ 15 MB (Supabase Storage `study-resources`) và dán link; tài liệu nhóm mặc định nội bộ và tự động Public ra kho môn khi đạt `>= 60%` đồng ý qua DB trigger.
 
 ## Cài đặt & Chạy cục bộ
 
@@ -50,15 +53,13 @@ Nền tảng kết nối học nhóm, quản lý lịch bận, điểm danh chuy
 - `npm test` — chạy bộ unit test (`node --test`)
 - `npm run preview` — xem trước bản production build
 
-## Tài liệu kỹ thuật & Báo cáo bảo vệ
+## Tài liệu kỹ thuật
 - [project-context.md](project-context.md): Ngữ cảnh kỹ thuật, cấu trúc mã nguồn và quy tắc nghiệp vụ cốt lõi.
 - [docs/schema.md](docs/schema.md): Danh mục bảng, cột, triggers, functions và RLS policies hiện hành trên Supabase.
-- [docs/ARCHITECTURE_AND_DIAGRAMS.md](docs/ARCHITECTURE_AND_DIAGRAMS.md): Bộ sơ đồ kiến trúc, ERD, Use Case, DFD và Sequence Diagram chuẩn KTPM.
-- [docs/DEFENSE_GUIDE.md](docs/DEFENSE_GUIDE.md): Tài liệu trả lời 6 câu hỏi thảo luận, 15 câu hỏi vấn đáp chuyên sâu và kịch bản demo 5 phút.
 - `docs/migrations/`: Lưu toàn bộ SQL migration theo mốc thời gian.
 
 ## Kiểm thử tự động & CI/CD
-- **CI (`.github/workflows/ci.yml`):** Tự động chạy `npm ci`, `npm run lint` (`oxlint`), `npm test` (17 unit test gồm kiểm thử giá trị biên sức chứa, email HCMUS, trùng lịch, duyệt Public 60%) và `npm run build` trên mỗi lần push hoặc Pull Request vào `main`.
+- **CI (`.github/workflows/ci.yml`):** Tự động chạy `npm ci`, `npm run lint` (`oxlint`), `npm test` (24 unit test gồm kiểm thử giá trị biên sức chứa, email HCMUS 8/10 số, đề xuất/cấu hình kiểm duyệt, thống kê tăng trưởng nhóm, trùng lịch, duyệt Public 60%) và `npm run build` trên mỗi lần push hoặc Pull Request vào `main`.
 - **CD (Vercel):** Tự động biên dịch và triển khai bản production khi nhánh `main` cập nhật.
 
 ## Giấy phép & Thư viện mã nguồn mở

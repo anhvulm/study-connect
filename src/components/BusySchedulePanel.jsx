@@ -197,8 +197,7 @@ export default function BusySchedulePanel({
             Lịch bận cá nhân &amp; Kiểm tra xung đột tuần
           </h2>
           <p className="text-xs text-slate-500 mt-0.5">
-            Bấm vào ô trống để đánh dấu <strong>Bận</strong>, hoặc bấm vào ô đã đánh dấu để bổ sung{' '}
-            <strong>giờ chính xác &amp; phòng học</strong>.
+            Bấm ô trống để đánh dấu <strong>Bận</strong>; bấm ô Bận để sửa giờ/phòng.
           </p>
         </div>
 

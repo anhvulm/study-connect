@@ -21,6 +21,7 @@ import {
   Loader2,
   UploadCloud,
   Link2,
+  Flag,
 } from 'lucide-react'
 
 const RESOURCE_TAGS = ['Đề thi các năm', 'Slide bài giảng', 'Note tóm tắt', 'Bài tập mẫu', 'Tài liệu']
@@ -40,6 +41,7 @@ export default function GroupResourcesTab({
   resourceVotes = [],
   onRefresh,
   onToast,
+  onReportResource,
 }) {
   const [showModal, setShowModal] = useState(false)
   const [submitting, setSubmitting] = useState(false)
@@ -227,12 +229,7 @@ export default function GroupResourcesTab({
         <div className="flex items-start gap-2.5 text-xs text-slate-700 leading-relaxed">
           <ShieldCheck className="w-4 h-4 text-[#0f6cbf] shrink-0 mt-0.5" />
           <div>
-            <strong className="text-[#004494]">Quy tắc duyệt Public tài liệu (≥ 60%):</strong> Tài liệu tải lên nhóm mặc định là{' '}
-            <strong>nội bộ</strong>. Khi đạt tối thiểu{' '}
-            <strong>
-              {neededVotes}/{totalMembers} thành viên
-            </strong>{' '}
-            đồng ý, hệ thống tự động công khai lên <em>Kho tài liệu chung</em> của môn học.
+            Tự động Public ra kho môn khi đạt ≥ 60% (<strong>{neededVotes}/{totalMembers}</strong> thành viên đồng ý).
           </div>
         </div>
 
@@ -328,7 +325,7 @@ export default function GroupResourcesTab({
                     </div>
                   </div>
 
-                  {res.uploader_id === userId && (
+                  {res.uploader_id === userId ? (
                     <button
                       onClick={() => handleDeleteResource(res)}
                       title="Xóa tài liệu"
@@ -336,6 +333,17 @@ export default function GroupResourcesTab({
                     >
                       <Trash2 className="w-4 h-4" />
                     </button>
+                  ) : (
+                    onReportResource && (
+                      <button
+                        type="button"
+                        onClick={() => onReportResource(res)}
+                        title="Báo cáo vi phạm"
+                        className="p-1.5 rounded-lg text-slate-400 hover:text-red-600 hover:bg-red-50 transition cursor-pointer shrink-0"
+                      >
+                        <Flag className="w-4 h-4" />
+                      </button>
+                    )
                   )}
                 </div>
 

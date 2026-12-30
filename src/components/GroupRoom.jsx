@@ -1,14 +1,15 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { supabase } from '../supabaseClient'
+import { isAdminProfile } from '../constants/academic'
 import {
-  WEEKDAYS,
-  SESSION_PERIODS,
   checkScheduleConflicts,
   parseScheduleSlots,
   buildGoogleCalendarUrl,
 } from '../utils/scheduleConflict'
 import GroupAttendanceTab from './GroupAttendanceTab'
 import GroupResourcesTab from './GroupResourcesTab'
+import GroupSchedulePollTab from './GroupSchedulePollTab'
+import ReportModal from './ReportModal'
 import ConfirmModal from './ConfirmModal'
 import {
   Calendar,
@@ -17,8 +18,6 @@ import {
   Users,
   MessageSquare,
   FileText,
-  Plus,
-  Check,
   CheckCircle2,
   Crown,
   Award,
@@ -33,24 +32,22 @@ import {
   X,
   UserMinus,
   UserX,
+  UserPlus,
+  UserCheck,
   RefreshCw,
-  Sparkles,
   Link2,
   ClipboardCheck,
   AlertTriangle,
+  Lock,
+  BadgeCheck,
+  Flag,
 } from 'lucide-react'
-
-const QUICK_SLOTS = [
-  'Thứ 2, 19:00 - 21:00',
-  'Thứ 4 & Thứ 6, 19:30 - 21:00',
-  'Thứ 7, 09:00 - 11:00',
-  'Chủ nhật, 19:30 - 21:30',
-]
 
 function getInitials(name) {
   if (!name) return 'SV'
   const parts = name.trim().split(/\s+/)
   if (parts.length === 1) return parts[0].slice(0, 2).toUpperCase()
+
   return (parts[0][0] + parts[parts.length - 1][0]).toUpperCase()
 }
 
@@ -71,6 +68,7 @@ function formatLinkIfUrl(str) {
 function formatMessageTime(iso) {
   if (!iso) return ''
   const d = new Date(iso)
+
   return (
     d.toLocaleTimeString('vi-VN', { hour: '2-digit', minute: '2-digit' }) +
     ' · ' +
@@ -79,6 +77,7 @@ function formatMessageTime(iso) {
 }
 
 function RoomSkeleton() {
+
   return (
     <div className="grid grid-cols-1 lg:grid-cols-12 gap-6 animate-pulse pt-2">
       <div className="lg:col-span-8 space-y-4">
@@ -122,10 +121,8 @@ export default function GroupRoom({
   // 4 Tab trong phòng nhóm: 'poll' | 'attendance' | 'chat' | 'resources'
   const [activeTab, setActiveTab] = useState('poll')
   const [toast, setToast] = useState('')
-
-  // Form thêm khung giờ bình chọn
-  const [newSlot, setNewSlot] = useState('')
-  const [submittingSlot, setSubmittingSlot] = useState(false)
+  const [reportTarget, setReportTarget] = useState(null)
+  const [memberActionId, setMemberActionId] = useState(null)
 
   // Form gửi tin nhắn thảo luận
   const [newMessage, setNewMessage] = useState('')
@@ -138,7 +135,7 @@ export default function GroupRoom({
     profilesMapRef.current = profilesMap
   }, [profilesMap])
 
-  // Modal chỉnh sửa lịch / link họp / trạng thái (Mentor / Trưởng nhóm)
+  // Modal chỉnh sửa lịch / link họp / trạng thái / chế độ duyệt (Mentor / Trưởng nhóm / Admin)
   const [showEditModal, setShowEditModal] = useState(false)
   const [editForm, setEditForm] = useState({
     schedule_text: group.schedule_text || '',
@@ -146,6 +143,7 @@ export default function GroupRoom({
     format: group.format || 'Online',
     status: group.status || 'Đang mở',
     description: group.description || '',
+    requires_member_approval: Boolean(group.requires_member_approval),
   })
   const [savingEdit, setSavingEdit] = useState(false)
   const [formError, setFormError] = useState('')
@@ -160,7 +158,8 @@ export default function GroupRoom({
     setConfirmState(null)
   }
 
-  // Tách rõ người tạo nhóm (có quyền Giải tán) và Mentor được mời hỗ trợ (có quyền Quản trị lịch/điểm danh/kỷ luật)
+  // Tách rõ người tạo nhóm, Mentor hỗ trợ và Admin hệ thống
+  const isAdmin = isAdminProfile(profile)
   const isCreator = groupData.creator_id === userId
   const isGroupMentor = useMemo(
     () =>
@@ -169,7 +168,8 @@ export default function GroupRoom({
       ),
     [members, userId]
   )
-  const canManageGroup = isCreator || isGroupMentor
+  const canManageGroup = isCreator || isGroupMentor || isAdmin
+  const isLockedForUser = Boolean(groupData.is_locked) && !isAdmin
 
   const showToastMsg = (msg) => {
     setToast(msg)
@@ -186,7 +186,8 @@ export default function GroupRoom({
       }
     }
     window.addEventListener('keydown', onKeyDown)
-    return () => window.removeEventListener('keydown', onKeyDown)
+
+  return () => window.removeEventListener('keydown', onKeyDown)
   }, [])
 
   const fetchRoomData = useCallback(async (silent = false) => {
@@ -240,7 +241,7 @@ export default function GroupRoom({
       neededUserIds.length > 0
         ? supabase
             .from('profiles')
-            .select('id, full_name, cohort, is_senior, major, mssv, class_name, support_course_code')
+            .select('id, full_name, cohort, is_senior, system_role, major, mssv, class_name, support_course_code')
             .in('id', neededUserIds)
         : Promise.resolve({ data: [] }),
       optionIds.length > 0
@@ -305,7 +306,7 @@ export default function GroupRoom({
           if (incoming.user_id && !profilesMapRef.current[incoming.user_id]) {
             const { data: senderProfile } = await supabase
               .from('profiles')
-              .select('id, full_name, cohort, is_senior, major, mssv, class_name, support_course_code')
+              .select('id, full_name, cohort, is_senior, system_role, major, mssv, class_name, support_course_code')
               .eq('id', incoming.user_id)
               .single()
             if (senderProfile) {
@@ -333,7 +334,8 @@ export default function GroupRoom({
         else if (status === 'CHANNEL_ERROR' || status === 'TIMED_OUT') setRealtimeStatus('error')
       })
 
-    return () => {
+
+  return () => {
       supabase.removeChannel(channel)
     }
   }, [group.id])
@@ -351,12 +353,6 @@ export default function GroupRoom({
     [groupData, busySchedules, allMyGroups]
   )
 
-  // Kiểm tra xung đột thời gian thực cho ô nhập phương án mới
-  const newSlotConflict = useMemo(() => {
-    if (!newSlot.trim()) return { hasConflict: false, busyConflicts: [], groupConflicts: [] }
-    return checkScheduleConflicts(newSlot.trim(), busySchedules, allMyGroups, groupData.id)
-  }, [newSlot, busySchedules, allMyGroups, groupData.id])
-
   // Đếm số buổi vắng không phép theo từng thành viên
   const absentCountByUser = useMemo(() => {
     const counts = {}
@@ -368,9 +364,19 @@ export default function GroupRoom({
     return counts
   }, [attendanceRecords])
 
+  // Tách thành viên chính thức (ACCEPTED) và đang chờ duyệt (PENDING)
+  const acceptedMembers = useMemo(
+    () => members.filter((m) => (m.status || 'ACCEPTED') === 'ACCEPTED'),
+    [members]
+  )
+  const pendingMembers = useMemo(
+    () => members.filter((m) => m.status === 'PENDING'),
+    [members]
+  )
+
   // Tách sinh viên và Mentor để tính sức chứa chuẩn (Mentor không tính vào 80 SV)
-  const mentorMembers = useMemo(() => members.filter((m) => m.role === 'mentor'), [members])
-  const studentMembers = useMemo(() => members.filter((m) => m.role !== 'mentor'), [members])
+  const mentorMembers = useMemo(() => acceptedMembers.filter((m) => m.role === 'mentor'), [acceptedMembers])
+  const studentMembers = useMemo(() => acceptedMembers.filter((m) => m.role !== 'mentor'), [acceptedMembers])
   const flaggedCount = useMemo(
     () =>
       studentMembers.filter(
@@ -379,12 +385,32 @@ export default function GroupRoom({
     [studentMembers, groupData.creator_id, absentCountByUser]
   )
 
-  // --- 1. BÌNH CHỌN THỐNG NHẤT LỊCH HỌC ---
-  const handleAddSlot = async (e) => {
-    e.preventDefault()
-    const clean = newSlot.trim()
-    if (!clean) return
-    setSubmittingSlot(true)
+  // --- 1. ĐỀ XUẤT & BÌNH CHỌN THỐNG NHẤT LỊCH HỌC ---
+  const handleProposeSlot = async (timeSlot) => {
+    const clean = (timeSlot || '').trim()
+    if (!clean) return false
+
+    const existing = options.find(
+      (o) => (o.time_slot || '').trim().toLowerCase() === clean.toLowerCase()
+    )
+
+    if (existing) {
+      const alreadyVoted = votes.some((v) => v.option_id === existing.id && v.user_id === userId)
+      if (alreadyVoted) {
+        showToastMsg('Bạn đã bình chọn khung giờ này rồi.')
+        return true
+      }
+      const { error: voteErr } = await supabase
+        .from('schedule_votes')
+        .insert([{ option_id: existing.id, user_id: userId }])
+      if (voteErr) {
+        showToastMsg('Không thể bình chọn khung giờ: ' + voteErr.message)
+        return false
+      }
+      showToastMsg(`Đã cộng thêm phiếu rảnh của bạn cho "${existing.time_slot}".`)
+      await fetchRoomData(true)
+      return true
+    }
 
     const { data: createdOpt, error } = await supabase
       .from('schedule_options')
@@ -394,18 +420,56 @@ export default function GroupRoom({
 
     if (error || !createdOpt) {
       showToastMsg('Không thể thêm phương án lịch: ' + (error?.message || 'Lỗi không xác định'))
-      setSubmittingSlot(false)
-      return
+      return false
     }
-    const { error: voteErr } = await supabase.from('schedule_votes').insert([{ option_id: createdOpt.id, user_id: userId }])
+    const { error: voteErr } = await supabase
+      .from('schedule_votes')
+      .insert([{ option_id: createdOpt.id, user_id: userId }])
     if (voteErr) {
       showToastMsg('Đã thêm phương án nhưng chưa tự bỏ phiếu: ' + voteErr.message)
     } else {
-      showToastMsg('Đã thêm khung giờ đề xuất vào danh sách bình chọn.')
+      showToastMsg('Đã gửi đề xuất khung giờ rảnh vào danh sách bình chọn.')
     }
-    setNewSlot('')
     await fetchRoomData(true)
-    setSubmittingSlot(false)
+    return true
+  }
+
+  // --- DUYỆT / TỪ CHỐI THÀNH VIÊN PENDING ---
+  const handleApproveMember = async (member) => {
+    if (!canManageGroup || isLockedForUser) return
+    setMemberActionId(member.user_id)
+    const { error } = await supabase
+      .from('group_members')
+      .update({ status: 'ACCEPTED' })
+      .eq('group_id', groupData.id)
+      .eq('user_id', member.user_id)
+    setMemberActionId(null)
+
+    if (error) {
+      showToastMsg('Không thể duyệt thành viên: ' + error.message)
+      return
+    }
+    showToastMsg('Đã duyệt thành viên vào nhóm.')
+    await fetchRoomData(true)
+    onGroupUpdated?.()
+  }
+
+  const handleRejectMember = async (member) => {
+    if (!canManageGroup || isLockedForUser) return
+    setMemberActionId(member.user_id)
+    const { error } = await supabase
+      .from('group_members')
+      .delete()
+      .eq('group_id', groupData.id)
+      .eq('user_id', member.user_id)
+    setMemberActionId(null)
+
+    if (error) {
+      showToastMsg('Không thể từ chối yêu cầu: ' + error.message)
+      return
+    }
+    showToastMsg('Đã từ chối yêu cầu tham gia.')
+    await fetchRoomData(true)
   }
 
   const handleToggleVote = async (opt) => {
@@ -511,6 +575,7 @@ export default function GroupRoom({
         format: editForm.format,
         status: editForm.status || 'Đang mở',
         description: editForm.description.trim(),
+        requires_member_approval: Boolean(editForm.requires_member_approval),
       })
       .eq('id', groupData.id)
       .select()
@@ -641,31 +706,9 @@ export default function GroupRoom({
 
   const gCalUrl = useMemo(() => buildGoogleCalendarUrl(groupData, course), [groupData, course])
 
-  const availabilityMap = useMemo(() => {
-    const map = {}
-    commonAvailability.forEach((row) => {
-      map[`${row.day_of_week}-${row.session_period}`] = row
-    })
-    return map
-  }, [commonAvailability])
-
-  // Thống kê bình chọn khung giờ
-  const maxVotes = options.reduce((max, opt) => {
-    const count = votes.filter((v) => v.option_id === opt.id).length
-    return count > max ? count : max
-  }, 0)
-
-  const sortedOptions = [...options].sort((a, b) => {
-    const countA = votes.filter((v) => v.option_id === a.id).length
-    const countB = votes.filter((v) => v.option_id === b.id).length
-    return countB - countA
-  })
-
-  const memberRatio = Math.min(100, Math.round((studentMembers.length / Math.max(1, groupData.max_members)) * 100))
-
-  // Sắp xếp danh sách thành viên: Mentor/Trưởng nhóm trước, sau đó theo MSSV
+  // Sắp xếp danh sách thành viên chính thức: Mentor/Trưởng nhóm trước, sau đó theo MSSV
   const sortedMembers = useMemo(() => {
-    return [...members].sort((a, b) => {
+    return [...acceptedMembers].sort((a, b) => {
       const aLead = a.user_id === groupData.creator_id || a.role === 'mentor' ? 0 : 1
       const bLead = b.user_id === groupData.creator_id || b.role === 'mentor' ? 0 : 1
       if (aLead !== bLead) return aLead - bLead
@@ -673,7 +716,9 @@ export default function GroupRoom({
       const bKey = profilesMap[b.user_id]?.mssv || profilesMap[b.user_id]?.full_name || ''
       return aKey.localeCompare(bKey, 'vi')
     })
-  }, [members, groupData.creator_id, profilesMap])
+  }, [acceptedMembers, groupData.creator_id, profilesMap])
+
+  const memberRatio = Math.min(100, Math.round((studentMembers.length / Math.max(1, groupData.max_members)) * 100))
 
   return (
     <div className="animate-fade-in">
@@ -712,9 +757,24 @@ export default function GroupRoom({
             <h1 className="text-2xl sm:text-[26px] font-bold text-[#1d2125] tracking-tight leading-snug">
               {groupData.name}
             </h1>
+            {groupData.is_official && (
+              <span className="inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full bg-indigo-50 border border-indigo-300 text-indigo-800 text-[11px] font-semibold">
+                <BadgeCheck className="w-3 h-3" /> Nhóm chính thức
+              </span>
+            )}
+            {groupData.requires_member_approval && (
+              <span className="inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full bg-slate-100 border border-slate-300 text-slate-700 text-[11px] font-medium">
+                <UserCheck className="w-3 h-3" /> Duyệt thành viên
+              </span>
+            )}
+            {groupData.is_locked && (
+              <span className="inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full bg-red-100 border border-red-300 text-red-700 text-[11px] font-bold">
+                <Lock className="w-3 h-3" /> Tạm khóa
+              </span>
+            )}
             {canManageGroup && (
               <span className="inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full bg-amber-50 border border-amber-300 text-amber-800 text-[11px] font-semibold">
-                <Crown className="w-3 h-3" /> {isGroupMentor || profile?.is_senior ? 'Mentor phụ trách' : 'Trưởng nhóm'}
+                <Crown className="w-3 h-3" /> {isAdmin ? 'Quản trị viên' : isGroupMentor || profile?.is_senior ? 'Mentor phụ trách' : 'Trưởng nhóm'}
               </span>
             )}
           </div>
@@ -744,7 +804,7 @@ export default function GroupRoom({
           </div>
         </div>
 
-        <div className="flex items-center gap-2 shrink-0">
+        <div className="flex flex-wrap items-center gap-2 shrink-0">
           <button
             onClick={onBackToCourse}
             className="px-3 py-2 rounded-lg border border-slate-300 bg-white hover:bg-slate-50 text-xs font-medium text-slate-700 cursor-pointer transition"
@@ -753,6 +813,7 @@ export default function GroupRoom({
           </button>
           {canManageGroup && (
             <button
+              disabled={isLockedForUser}
               onClick={() => {
                 setFormError('')
                 setEditForm({
@@ -761,14 +822,32 @@ export default function GroupRoom({
                   format: groupData.format || 'Online',
                   status: groupData.status || 'Đang mở',
                   description: groupData.description || '',
+                  requires_member_approval: Boolean(groupData.requires_member_approval),
                 })
                 setShowEditModal(true)
               }}
-              className="inline-flex items-center gap-1.5 px-3 py-2 rounded-lg bg-[#0f6cbf] hover:bg-[#0b5aa0] text-white text-xs font-semibold cursor-pointer transition"
+              className="inline-flex items-center gap-1.5 px-3 py-2 rounded-lg bg-[#0f6cbf] hover:bg-[#0b5aa0] disabled:bg-slate-300 disabled:cursor-not-allowed text-white text-xs font-semibold cursor-pointer transition"
             >
               <Edit3 className="w-3.5 h-3.5" /> Chỉnh sửa lịch / link
             </button>
           )}
+          <button
+            type="button"
+            onClick={() =>
+              setReportTarget({
+                target_type: 'group',
+                target_id: groupData.id,
+                group_id: groupData.id,
+                label: `Nhóm ${groupData.name}`,
+                evidence_snapshot: `[${course.code}] Nhóm: ${groupData.name} | Lịch: ${groupData.schedule_text}${
+                  groupData.description ? ' | ' + groupData.description : ''
+                }`,
+              })
+            }
+            className="inline-flex items-center gap-1 px-2.5 py-2 rounded-lg border border-slate-300 bg-white hover:border-red-300 hover:bg-red-50 hover:text-red-700 text-xs font-medium text-slate-600 cursor-pointer transition"
+          >
+            <Flag className="w-3.5 h-3.5" /> Báo cáo
+          </button>
           {!isCreator && (
             <button
               onClick={handleLeaveGroup}
@@ -779,6 +858,19 @@ export default function GroupRoom({
           )}
         </div>
       </div>
+
+      {/* BANNER CẢNH BÁO TẠM KHÓA NHÓM */}
+      {groupData.is_locked && (
+        <div className="mb-4 p-4 rounded-xl bg-red-50 border border-red-300 text-red-900 flex items-start gap-3">
+          <Lock className="w-5 h-5 text-red-600 shrink-0 mt-0.5" />
+          <div className="text-xs sm:text-[13px]">
+            <div className="font-bold">Nhóm hiện đang bị Quản trị viên tạm khóa</div>
+            {groupData.locked_reason && (
+              <div className="text-red-800 mt-0.5">Lý do: {groupData.locked_reason}</div>
+            )}
+          </div>
+        </div>
+      )}
 
       {/* 3. BANNER LỊCH HỌC CHÍNH THỨC & PHÒNG HỌP */}
       <div
@@ -898,7 +990,8 @@ export default function GroupRoom({
                 ].map((tab) => {
                   const Icon = tab.icon
                   const isActive = activeTab === tab.id
-                  return (
+
+  return (
                     <button
                       key={tab.id}
                       onClick={() => setActiveTab(tab.id)}
@@ -927,321 +1020,25 @@ export default function GroupRoom({
               </div>
             </div>
 
-            {/* ==================== TAB 1: BÌNH CHỌN THỐNG NHẤT LỊCH HỌC ==================== */}
+            {/* ==================== TAB 1: ĐỀ XUẤT & BÌNH CHỌN LỊCH HỌC ==================== */}
             {activeTab === 'poll' && (
-              <div className="space-y-5 animate-fade-in">
-                {/* Form đề xuất khung giờ rảnh mới */}
-                <div className="rounded-xl border border-[#dce3ea] bg-white p-4 sm:p-5">
-                  <div className="text-sm font-semibold text-[#1d2125] mb-1">Đề xuất khung giờ rảnh mới</div>
-                  <p className="text-xs text-slate-500 mb-3">
-                    Thêm các phương án giờ học để thành viên cùng tích chọn. Hệ thống tự động cảnh báo nếu khung giờ trùng với lịch bận cá nhân của bạn.
-                  </p>
-
-                  <form onSubmit={handleAddSlot} className="flex flex-col sm:flex-row gap-2">
-                    <input
-                      type="text"
-                      value={newSlot}
-                      onChange={(e) => setNewSlot(e.target.value)}
-                      placeholder="VD: Thứ 4 & Thứ 6, 19:30 - 21:00"
-                      className="flex-1 px-3.5 py-2 border border-slate-300 rounded-lg text-sm focus:outline-none focus:border-[#0f6cbf] focus:ring-2 focus:ring-[#0f6cbf]/15"
-                    />
-                    <button
-                      type="submit"
-                      disabled={submittingSlot || !newSlot.trim()}
-                      className="px-4 py-2 rounded-lg bg-[#0f6cbf] hover:bg-[#0b5aa0] disabled:bg-slate-300 text-white text-xs font-semibold transition cursor-pointer inline-flex items-center justify-center gap-1.5 shrink-0"
-                    >
-                      <Plus className="w-4 h-4" />
-                      <span>Thêm phương án</span>
-                    </button>
-                  </form>
-
-                  {newSlotConflict.hasConflict && (
-                    <div className="mt-2.5 p-2.5 rounded-lg bg-red-50 border border-red-300 text-[11.5px] text-red-800 space-y-0.5">
-                      <div className="font-bold flex items-center gap-1.5 text-red-900">
-                        <AlertTriangle className="w-3.5 h-3.5 text-red-600 shrink-0" />
-                        Lưu ý: Khung giờ bạn đang gõ trùng với lịch của bạn:
-                      </div>
-                      {newSlotConflict.busyConflicts.map((c, idx) => (
-                        <div key={`sb-${idx}`} className="pl-5">
-                          • Lịch bận cá nhân: {c.message}
-                        </div>
-                      ))}
-                      {newSlotConflict.groupConflicts.map((c, idx) => (
-                        <div key={`sg-${idx}`} className="pl-5">
-                          • Nhóm khác đang học: {c.message}
-                        </div>
-                      ))}
-                    </div>
-                  )}
-
-                  {/* Gợi ý nhanh 1 chạm */}
-                  <div className="flex flex-wrap items-center gap-1.5 mt-3">
-                    <span className="text-[11px] font-medium text-slate-400 mr-1">Gợi ý nhanh:</span>
-                    {QUICK_SLOTS.map((slot) => (
-                      <button
-                        key={slot}
-                        type="button"
-                        onClick={() => setNewSlot(slot)}
-                        className="px-2.5 py-1 rounded-full bg-slate-50 hover:bg-[#eef5fc] border border-slate-200 hover:border-[#b9d4f2] text-[11px] text-slate-600 hover:text-[#0f6cbf] transition cursor-pointer"
-                      >
-                        + {slot}
-                      </button>
-                    ))}
-                  </div>
-                </div>
-
-                {/* Gợi ý khung giờ cả nhóm cùng rảnh (ẩn danh qua RPC) */}
-                {commonAvailability.length > 0 && (
-                  <div className="rounded-xl border border-[#cce0f5] bg-[#f8fbff] p-4 sm:p-5">
-                    <div className="flex flex-wrap items-center justify-between gap-2 mb-3">
-                      <div>
-                        <div className="text-sm font-semibold text-[#004494] flex items-center gap-1.5">
-                          <Sparkles className="w-4 h-4 text-[#0f6cbf]" />
-                          Gợi ý khung giờ cả nhóm cùng rảnh (ẩn danh)
-                        </div>
-                        <p className="text-[11.5px] text-slate-500 mt-0.5">
-                          Tổng hợp tự động từ lịch bận cá nhân của thành viên mà không lộ thông tin riêng tư. Bấm vào ô xanh để điền nhanh khung giờ đề xuất.
-                        </p>
-                      </div>
-                      <div className="flex items-center gap-2 text-[10.5px] text-slate-600">
-                        <span className="inline-flex items-center gap-1">
-                          <span className="w-2.5 h-2.5 rounded bg-emerald-200 border border-emerald-400" /> 100% rảnh
-                        </span>
-                        <span className="inline-flex items-center gap-1">
-                          <span className="w-2.5 h-2.5 rounded bg-sky-100 border border-sky-300" /> ≥ 60%
-                        </span>
-                        <span className="inline-flex items-center gap-1">
-                          <span className="w-2.5 h-2.5 rounded bg-amber-100 border border-amber-300" /> Ít người rảnh
-                        </span>
-                      </div>
-                    </div>
-
-                    <div className="overflow-x-auto rounded-lg border border-slate-200 bg-white">
-                      <table className="w-full min-w-[520px] border-collapse text-[11px]">
-                        <thead>
-                          <tr className="bg-slate-50 border-b border-slate-200 text-slate-600">
-                            <th className="py-2 px-2.5 text-left font-semibold border-r border-slate-200 w-20">Buổi</th>
-                            {WEEKDAYS.map((day) => (
-                              <th key={day.value} className="py-2 px-1 text-center font-semibold border-r last:border-r-0 border-slate-100">
-                                {day.short}
-                              </th>
-                            ))}
-                          </tr>
-                        </thead>
-                        <tbody className="divide-y divide-slate-200">
-                          {SESSION_PERIODS.map((period) => (
-                            <tr key={period.key}>
-                              <td className="py-2 px-2.5 font-semibold text-slate-700 bg-slate-50/70 border-r border-slate-200">
-                                {period.label}
-                              </td>
-                              {WEEKDAYS.map((day) => {
-                                const cell = availabilityMap[`${day.value}-${period.key}`]
-                                const free = cell?.free_count ?? members.length
-                                const total = cell?.total_members ?? members.length
-                                const ratio = total > 0 ? free / total : 1
-                                const toneClass =
-                                  ratio === 1
-                                    ? 'bg-emerald-50 text-emerald-800 hover:bg-emerald-100'
-                                    : ratio >= 0.6
-                                    ? 'bg-sky-50 text-sky-800 hover:bg-sky-100'
-                                    : ratio >= 0.3
-                                    ? 'bg-amber-50 text-amber-800 hover:bg-amber-100'
-                                    : 'bg-red-50/80 text-red-700 hover:bg-red-100'
-                                const suggestedText = `${day.label}, ${period.defaultStart} - ${period.defaultEnd}`
-
-                                return (
-                                  <td key={`${day.value}-${period.key}`} className="p-1 border-r last:border-r-0 border-slate-100">
-                                    <button
-                                      type="button"
-                                      onClick={() => {
-                                        setNewSlot(suggestedText)
-                                        showToastMsg(`Đã điền khung giờ gợi ý: ${suggestedText}`)
-                                      }}
-                                      title={`${day.label} buổi ${period.label}: ${free}/${total} thành viên rảnh — bấm để điền nhanh`}
-                                      className={`w-full py-1.5 px-1 rounded-md font-semibold tabular-nums transition cursor-pointer ${toneClass}`}
-                                    >
-                                      {free}/{total}
-                                    </button>
-                                  </td>
-                                )
-                              })}
-                            </tr>
-                          ))}
-                        </tbody>
-                      </table>
-                    </div>
-                  </div>
-                )}
-
-                {/* Danh sách phương án bình chọn */}
-                {sortedOptions.length === 0 ? (
-                  <div className="py-10 px-4 rounded-xl border border-dashed border-slate-300 bg-slate-50/50 text-center">
-                    <Clock className="w-7 h-7 text-[#0f6cbf] mx-auto mb-2 opacity-75" />
-                    <p className="text-sm font-medium text-slate-700">Chưa có phương án khung giờ nào để bình chọn.</p>
-                    <p className="text-xs text-slate-500 mt-1">
-                      Chọn một gợi ý nhanh ở trên hoặc nhập khung giờ bạn rảnh để cả nhóm cùng thống nhất.
-                    </p>
-                  </div>
-                ) : (
-                  <div className="space-y-3">
-                    {sortedOptions.map((opt) => {
-                      const optVotes = votes.filter((v) => v.option_id === opt.id)
-                      const voteCount = optVotes.length
-                      const hasVoted = optVotes.some((v) => v.user_id === userId)
-                      const percent = members.length > 0 ? Math.round((voteCount / members.length) * 100) : 0
-                      const isTopChoice = maxVotes > 0 && voteCount === maxVotes
-                      const isOfficial =
-                        groupData.schedule_text?.trim().toLowerCase() === opt.time_slot.trim().toLowerCase()
-                      const slotConflict = checkScheduleConflicts(
-                        opt.time_slot,
-                        busySchedules,
-                        allMyGroups,
-                        groupData.id
-                      )
-
-                      return (
-                        <div
-                          key={opt.id}
-                          className={`rounded-xl border p-4 transition ${
-                            slotConflict.hasConflict
-                              ? 'border-red-300 bg-red-50/35'
-                              : isOfficial
-                              ? 'border-emerald-400 bg-emerald-50/35'
-                              : isTopChoice
-                              ? 'border-[#0f6cbf]/60 bg-[#f6faff]'
-                              : 'border-[#dce3ea] bg-white'
-                          }`}
-                        >
-                          <div className="flex flex-col sm:flex-row sm:items-start justify-between gap-3">
-                            <div className="flex items-start gap-3 min-w-0 flex-1">
-                              <button
-                                onClick={() => handleToggleVote(opt)}
-                                title={hasVoted ? 'Bỏ chọn khung giờ này' : 'Chọn rảnh khung giờ này'}
-                                className={`w-6 h-6 rounded-md border-2 flex items-center justify-center shrink-0 mt-0.5 transition cursor-pointer ${
-                                  hasVoted
-                                    ? 'bg-[#0f6cbf] border-[#0f6cbf] text-white'
-                                    : 'bg-white border-slate-300 hover:border-[#0f6cbf]'
-                                }`}
-                              >
-                                {hasVoted && <Check className="w-4 h-4 stroke-[3]" />}
-                              </button>
-
-                              <div className="min-w-0 flex-1">
-                                <div className="flex flex-wrap items-center gap-2">
-                                  <span className="font-semibold text-[14.5px] text-[#1d2125]">
-                                    {opt.time_slot}
-                                  </span>
-                                  {isOfficial && (
-                                    <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full bg-emerald-100 border border-emerald-300 text-emerald-800 text-[11px] font-semibold">
-                                      <CheckCircle2 className="w-3 h-3" /> Lịch chính thức
-                                    </span>
-                                  )}
-                                  {isTopChoice && !isOfficial && (
-                                    <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full bg-[#e8f2fc] border border-[#b9d4f2] text-[#0f6cbf] text-[11px] font-semibold">
-                                      <Sparkles className="w-3 h-3" /> Nhiều người rảnh nhất
-                                    </span>
-                                  )}
-                                  {slotConflict.hasConflict && (
-                                    <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full bg-red-100 border border-red-300 text-red-700 text-[11px] font-bold">
-                                      <AlertTriangle className="w-3 h-3" /> Trùng lịch bạn
-                                    </span>
-                                  )}
-                                </div>
-
-                                {slotConflict.hasConflict && (
-                                  <div className="mt-1.5 text-[11.5px] text-red-700">
-                                    {[
-                                      ...slotConflict.busyConflicts.map((c) => `Trùng lịch bận: ${c.message}`),
-                                      ...slotConflict.groupConflicts.map((c) => `Trùng nhóm: ${c.message}`),
-                                    ].join(' · ')}
-                                  </div>
-                                )}
-
-                                {/* Thanh tiến độ đồng thuận */}
-                                <div className="mt-2.5">
-                                  <div className="flex items-center justify-between text-[11.5px] mb-1 tabular-nums">
-                                    <span className="text-slate-600">
-                                      <strong>{voteCount}</strong> / {members.length} thành viên rảnh ({percent}%)
-                                    </span>
-                                    <span className="text-slate-400">
-                                      Đề xuất bởi {profilesMap[opt.created_by]?.full_name || 'SV'}
-                                    </span>
-                                  </div>
-                                  <div className="h-2 w-full rounded-full bg-slate-200/80 overflow-hidden">
-                                    <div
-                                      className={`h-full rounded-full transition-all duration-300 ${
-                                        isOfficial
-                                          ? 'bg-emerald-500'
-                                          : isTopChoice
-                                          ? 'bg-[#0f6cbf]'
-                                          : 'bg-sky-400'
-                                      }`}
-                                      style={{ width: `${Math.min(100, percent)}%` }}
-                                    />
-                                  </div>
-                                </div>
-
-                                {/* Danh sách thành viên đã tích chọn */}
-                                {optVotes.length > 0 && (
-                                  <div className="flex flex-wrap items-center gap-1.5 mt-2.5">
-                                    {optVotes.map((v) => {
-                                      const vp = profilesMap[v.user_id]
-                                      return (
-                                        <span
-                                          key={v.user_id}
-                                          className="inline-flex items-center gap-1 px-2 py-0.5 rounded-md bg-white border border-slate-200 text-[11px] text-slate-700"
-                                        >
-                                          <span className="w-1.5 h-1.5 rounded-full bg-emerald-500" />
-                                          {vp?.full_name || 'Sinh viên'}
-                                        </span>
-                                      )
-                                    })}
-                                  </div>
-                                )}
-                              </div>
-                            </div>
-
-                            {/* Nút hành động */}
-                            <div className="flex sm:flex-col items-center sm:items-end gap-1.5 shrink-0">
-                              <button
-                                onClick={() => handleToggleVote(opt)}
-                                className={`px-3 py-1.5 rounded-lg border text-xs font-semibold transition cursor-pointer ${
-                                  hasVoted
-                                    ? 'bg-[#e8f2fc] border-[#0f6cbf] text-[#0f6cbf]'
-                                    : slotConflict.hasConflict
-                                    ? 'bg-white border-red-300 text-red-700 hover:bg-red-50'
-                                    : 'bg-white border-slate-300 text-slate-700 hover:border-[#0f6cbf] hover:text-[#0f6cbf]'
-                                }`}
-                              >
-                                {hasVoted ? 'Đã chọn rảnh' : 'Tôi rảnh giờ này'}
-                              </button>
-
-                              {canManageGroup && !isOfficial && (
-                                <button
-                                  onClick={() => handleFinalizeSchedule(opt.time_slot)}
-                                  className="px-3 py-1.5 rounded-lg bg-emerald-600 hover:bg-emerald-700 text-white text-[11.5px] font-semibold transition cursor-pointer"
-                                >
-                                  Chốt lịch chính thức
-                                </button>
-                              )}
-
-                              {(opt.created_by === userId || canManageGroup) && (
-                                <button
-                                  onClick={() => handleDeleteSlot(opt.id)}
-                                  title="Xóa phương án này"
-                                  className="p-1 text-slate-400 hover:text-red-600 cursor-pointer"
-                                >
-                                  <Trash2 className="w-3.5 h-3.5" />
-                                </button>
-                              )}
-                            </div>
-                          </div>
-                        </div>
-                      )
-                    })}
-                  </div>
-                )}
-              </div>
+              <GroupSchedulePollTab
+                groupData={groupData}
+                acceptedMembers={acceptedMembers}
+                profilesMap={profilesMap}
+                options={options}
+                votes={votes}
+                commonAvailability={commonAvailability}
+                busySchedules={busySchedules}
+                allMyGroups={allMyGroups}
+                userId={userId}
+                canManageGroup={canManageGroup}
+                isLockedForUser={isLockedForUser}
+                onProposeSlot={handleProposeSlot}
+                onToggleVote={handleToggleVote}
+                onFinalizeSchedule={handleFinalizeSchedule}
+                onDeleteSlot={handleDeleteSlot}
+              />
             )}
 
             {/* ==================== TAB 2: ĐIỂM DANH BUỔI HỌC (VẮNG > 2 BUỔI) ==================== */}
@@ -1252,7 +1049,7 @@ export default function GroupRoom({
                 creatorId={groupData.creator_id}
                 userId={userId}
                 isLeader={canManageGroup}
-                members={members}
+                members={acceptedMembers}
                 profilesMap={profilesMap}
                 sessions={attendanceSessions}
                 records={attendanceRecords}
@@ -1267,7 +1064,7 @@ export default function GroupRoom({
               <div className="rounded-xl border border-[#dce3ea] bg-white overflow-hidden flex flex-col h-[520px] animate-fade-in">
                 <div className="px-4 py-3 border-b border-slate-200 bg-slate-50/70 flex items-center justify-between gap-2">
                   <div className="text-xs text-slate-600 flex flex-wrap items-center gap-2">
-                    <span>Trao đổi bài tập, chia phần ôn thi và đặt câu hỏi cho Mentor trong nhóm.</span>
+                    <span>Thảo luận nhóm</span>
                     <span
                       title={
                         realtimeStatus === 'live'
@@ -1324,7 +1121,8 @@ export default function GroupRoom({
                       const isMe = msg.user_id === userId
                       const senderIsLeader = msg.user_id === groupData.creator_id
 
-                      return (
+
+  return (
                         <div
                           key={msg.id}
                           className={`flex items-start gap-2.5 group ${isMe ? 'flex-row-reverse' : ''}`}
@@ -1364,6 +1162,23 @@ export default function GroupRoom({
                             </div>
 
                             <div className="flex items-center gap-1.5">
+                              {!isMe && (
+                                <button
+                                  onClick={() =>
+                                    setReportTarget({
+                                      target_type: 'message',
+                                      target_id: msg.id,
+                                      group_id: groupData.id,
+                                      label: `Tin nhắn của ${sender?.full_name || 'Sinh viên'}`,
+                                      evidence_snapshot: `[${groupData.name}] ${sender?.full_name || 'Sinh viên'}: ${msg.content}`,
+                                    })
+                                  }
+                                  title="Báo cáo tin nhắn"
+                                  className="opacity-0 group-hover:opacity-100 p-1 text-slate-400 hover:text-red-600 transition cursor-pointer"
+                                >
+                                  <Flag className="w-3 h-3" />
+                                </button>
+                              )}
                               {(isMe || canManageGroup) && (
                                 <button
                                   onClick={() => handleDeleteMessage(msg.id)}
@@ -1427,18 +1242,81 @@ export default function GroupRoom({
                 courseId={course.id}
                 groupId={groupData.id}
                 userId={userId}
-                members={members}
+                members={acceptedMembers}
                 profilesMap={profilesMap}
                 resources={resources}
                 resourceVotes={resourceVotes}
                 onRefresh={() => fetchRoomData(true)}
                 onToast={showToastMsg}
+                onReportResource={(res) =>
+                  setReportTarget({
+                    target_type: 'resource',
+                    target_id: res.id,
+                    group_id: groupData.id,
+                    label: `Tài liệu: ${res.title}`,
+                    evidence_snapshot: `[${course.code} / ${groupData.name}] Tài liệu: ${res.title} | URL: ${res.url}`,
+                  })
+                }
               />
             )}
           </div>
 
-          {/* CỘT PHẢI (4 PHẦN): THÀNH VIÊN NHÓM & THÔNG TIN HOẠT ĐỘNG */}
+          {/* CỘT PHẢI (4 PHẦN): YÊU CẦU CHỜ DUYỆT, THÀNH VIÊN & THÔNG TIN HOẠT ĐỘNG */}
           <aside className="lg:col-span-4 space-y-5">
+            {canManageGroup && pendingMembers.length > 0 && (
+              <div className="rounded-xl border border-amber-300 bg-amber-50/60 overflow-hidden">
+                <div className="px-4 py-3 border-b border-amber-200 bg-amber-100/70 flex items-center justify-between">
+                  <span className="font-semibold text-sm text-amber-950 flex items-center gap-2">
+                    <UserPlus className="w-4 h-4 text-amber-700" />
+                    Chờ duyệt vào nhóm ({pendingMembers.length})
+                  </span>
+                </div>
+                <div className="divide-y divide-amber-200/70 px-4 py-1 max-h-64 overflow-y-auto">
+                  {pendingMembers.map((pm) => {
+                    const p = profilesMap[pm.user_id]
+                    const busy = memberActionId === pm.user_id
+                    return (
+                      <div key={pm.user_id} className="py-2.5 flex items-center justify-between gap-2">
+                        <div className="flex items-center gap-2.5 min-w-0">
+                          <div className="w-8 h-8 rounded-full bg-white border border-amber-300 text-amber-800 text-xs font-bold flex items-center justify-center shrink-0">
+                            {getInitials(p?.full_name)}
+                          </div>
+                          <div className="min-w-0">
+                            <div className="text-[13px] font-semibold text-slate-900 truncate">
+                              {p?.full_name || 'Sinh viên'}
+                            </div>
+                            <div className="text-[11px] text-slate-600 truncate">
+                              {p?.mssv ? <span className="font-mono">{p.mssv} · </span> : null}
+                              {p?.cohort || 'K26'}
+                              {p?.class_name ? ` · ${p.class_name}` : ''}
+                            </div>
+                          </div>
+                        </div>
+                        <div className="flex items-center gap-1 shrink-0">
+                          <button
+                            type="button"
+                            disabled={busy || isLockedForUser}
+                            onClick={() => handleApproveMember(pm)}
+                            className="px-2 py-1 rounded-md bg-emerald-600 hover:bg-emerald-700 disabled:bg-slate-300 text-white text-[11px] font-semibold cursor-pointer"
+                          >
+                            Duyệt
+                          </button>
+                          <button
+                            type="button"
+                            disabled={busy || isLockedForUser}
+                            onClick={() => handleRejectMember(pm)}
+                            className="px-2 py-1 rounded-md border border-red-300 bg-white hover:bg-red-50 disabled:opacity-50 text-red-700 text-[11px] font-semibold cursor-pointer"
+                          >
+                            Từ chối
+                          </button>
+                        </div>
+                      </div>
+                    )
+                  })}
+                </div>
+              </div>
+            )}
+
             {/* Block 1: Thành viên nhóm */}
             <div className="rounded-xl border border-[#dce3ea] bg-white overflow-hidden">
               <div className="px-4 py-3.5 border-b border-slate-200 bg-slate-50/70 flex items-center justify-between">
@@ -1475,7 +1353,8 @@ export default function GroupRoom({
                   const absents = absentCountByUser[m.user_id] || 0
                   const isFlagged = !memberIsLeader && !memberIsMentor && absents > 2
 
-                  return (
+
+  return (
                     <div
                       key={m.user_id}
                       className={`py-2.5 flex items-center justify-between gap-2 ${
@@ -1660,6 +1539,36 @@ export default function GroupRoom({
               </div>
 
               <div>
+                <label className="block text-xs font-semibold text-slate-700 mb-1.5">
+                  Chế độ tiếp nhận thành viên
+                </label>
+                <div className="grid grid-cols-2 gap-2">
+                  <button
+                    type="button"
+                    onClick={() => setEditForm({ ...editForm, requires_member_approval: false })}
+                    className={`p-2 rounded-lg border text-left text-xs font-semibold cursor-pointer transition ${
+                      !editForm.requires_member_approval
+                        ? 'border-[#0f6cbf] bg-[#f2f8fe] text-[#004494]'
+                        : 'border-slate-300 bg-white text-slate-600'
+                    }`}
+                  >
+                    Cho bất kỳ ai vào
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setEditForm({ ...editForm, requires_member_approval: true })}
+                    className={`p-2 rounded-lg border text-left text-xs font-semibold cursor-pointer transition ${
+                      editForm.requires_member_approval
+                        ? 'border-amber-500 bg-amber-50/70 text-amber-900'
+                        : 'border-slate-300 bg-white text-slate-600'
+                    }`}
+                  >
+                    Duyệt thành viên mới
+                  </button>
+                </div>
+              </div>
+
+              <div>
                 <label className="block text-xs font-semibold text-slate-700 mb-1">Mô tả cách hoạt động</label>
                 <textarea
                   rows="3"
@@ -1688,6 +1597,17 @@ export default function GroupRoom({
             </form>
           </div>
         </div>
+      )}
+
+      {reportTarget && (
+        <ReportModal
+          target={reportTarget}
+          userId={userId}
+          onClose={() => setReportTarget(null)}
+          onSubmitted={() =>
+            showToastMsg('Đã gửi báo cáo vi phạm đến bộ phận Kiểm duyệt / Quản trị viên.')
+          }
+        />
       )}
 
       <ConfirmModal

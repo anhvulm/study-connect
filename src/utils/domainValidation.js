@@ -4,10 +4,14 @@ export const MAX_ALLOWED_ABSENT = 2
 export const PUBLIC_VOTE_THRESHOLD = 0.6
 export const MAX_RESOURCE_FILE_BYTES = 15 * 1024 * 1024
 
-export const STUDENT_EMAIL_REGEX = /^(\d{8})(\d{2})@student\.hcmus\.edu\.vn$/i
+// Chấp nhận cả chuẩn email 8 số (khóa cũ / 20 tài khoản Demo 26000001..26000020)
+// lẫn 10 số (8 số MSSV + 2 số cuối CCCD cho khóa mới)
+export const STUDENT_EMAIL_REGEX = /^(\d{8})(\d{2})?@student\.hcmus\.edu\.vn$/i
+// Giữ tương thích ngược cho tài khoản Demo 6 số cũ (chỉ cho phép ở bước Đăng nhập)
 export const DEMO_EMAIL_REGEX = /^(\d{6})@student\.hcmus\.edu\.vn$/i
 
 export const VALID_GROUP_STATUSES = ['Đang mở', 'Tạm đóng tuyển', 'Đã kết thúc']
+export const VALID_APPROVAL_STATUSES = ['PENDING', 'APPROVED', 'REJECTED']
 
 /**
  * Kiểm tra giá trị biên sức chứa sinh viên của nhóm ôn tập (2..80 SV, không tính Mentor).
@@ -36,33 +40,111 @@ export function countGroupStudents(members = []) {
 }
 
 /**
- * Kiểm tra một sinh viên mới có thể tham gia nhóm hay không.
+ * Kiểm tra một sinh viên mới có thể tham gia (hoặc gửi yêu cầu vào) nhóm hay không.
  */
 export function canStudentJoinGroup({
   members = [],
   maxMembers = 8,
   status = 'Đang mở',
+  approvalStatus = 'APPROVED',
+  isLocked = false,
+  requiresMemberApproval = false,
   isEnrolled = false,
   alreadyMember = false,
   isMentorJoining = false,
 }) {
   if (alreadyMember) {
-    return { allowed: false, reason: 'Bạn đã là thành viên của nhóm này.' }
+    return { allowed: false, pendingApproval: false, reason: 'Bạn đã là thành viên của nhóm này.' }
+  }
+  if (approvalStatus !== 'APPROVED') {
+    return {
+      allowed: false,
+      pendingApproval: false,
+      reason: 'Nhóm đang chờ xét duyệt, chưa thể tiếp nhận thành viên mới.',
+    }
+  }
+  if (isLocked) {
+    return {
+      allowed: false,
+      pendingApproval: false,
+      reason: 'Nhóm hiện đang bị tạm khóa bởi Quản trị viên.',
+    }
   }
   if (!isEnrolled) {
-    return { allowed: false, reason: 'Cần đăng ký học phần trước khi tham gia nhóm.' }
+    return {
+      allowed: false,
+      pendingApproval: false,
+      reason: 'Cần đăng ký học phần trước khi tham gia nhóm.',
+    }
   }
   if (!isMentorJoining && status !== 'Đang mở') {
-    return { allowed: false, reason: `Nhóm đang ở trạng thái "${status}", không nhận thêm sinh viên.` }
+    return {
+      allowed: false,
+      pendingApproval: false,
+      reason: `Nhóm đang ở trạng thái "${status}", không nhận thêm sinh viên.`,
+    }
   }
   if (!isMentorJoining && countGroupStudents(members) >= maxMembers) {
-    return { allowed: false, reason: 'Nhóm đã đạt sức chứa sinh viên tối đa.' }
+    return {
+      allowed: false,
+      pendingApproval: false,
+      reason: 'Nhóm đã đạt sức chứa sinh viên tối đa.',
+    }
   }
-  return { allowed: true, reason: '' }
+  return {
+    allowed: true,
+    pendingApproval: Boolean(!isMentorJoining && requiresMemberApproval),
+    reason: '',
+  }
 }
 
 /**
- * Kiểm tra email đăng ký chuẩn sinh viên FIT · HCMUS (8 số MSSV + 2 số cuối CCCD).
+ * Kiểm tra điều kiện đề xuất / tạo nhóm học tập mới (khớp DB trigger validate_study_group_insert).
+ */
+export function validateGroupProposal({
+  name = '',
+  description = '',
+  currentLedCount = 0,
+  maxGroupsPerStudent = 3,
+  bannedKeywords = [],
+  canCreateGroup = true,
+  createBanReason = '',
+  isPrivileged = false,
+  isAdmin = false,
+}) {
+  if (!canCreateGroup && !isAdmin) {
+    const suffix = createBanReason?.trim() ? ` Lý do: ${createBanReason.trim()}` : ''
+    return {
+      valid: false,
+      error: `Tài khoản của bạn đang bị hạn chế quyền tạo nhóm mới.${suffix}`,
+    }
+  }
+
+  const combinedText = `${name || ''} ${description || ''}`.toLowerCase()
+  if (!isAdmin && Array.isArray(bannedKeywords)) {
+    for (const rawKw of bannedKeywords) {
+      const kw = String(rawKw || '').trim().toLowerCase()
+      if (kw && combinedText.includes(kw)) {
+        return {
+          valid: false,
+          error: `Tên hoặc mô tả nhóm chứa từ khóa bị cấm: "${rawKw.trim()}".`,
+        }
+      }
+    }
+  }
+
+  if (!isPrivileged && !isAdmin && Number(currentLedCount) >= Number(maxGroupsPerStudent)) {
+    return {
+      valid: false,
+      error: `Mỗi sinh viên chỉ được đề xuất / làm trưởng tối đa ${maxGroupsPerStudent} nhóm đang hoạt động.`,
+    }
+  }
+
+  return { valid: true, error: '' }
+}
+
+/**
+ * Kiểm tra email đăng ký chuẩn sinh viên HCMUS (8 số MSSV hoặc 8 số MSSV + 2 số cuối CCCD).
  */
 export function parseHcmusStudentEmail(email = '') {
   const trimmed = String(email).trim().toLowerCase()
@@ -70,11 +152,11 @@ export function parseHcmusStudentEmail(email = '') {
   if (!match) {
     return { valid: false, mssv: '', cccdTail: '' }
   }
-  return { valid: true, mssv: match[1], cccdTail: match[2] }
+  return { valid: true, mssv: match[1], cccdTail: match[2] || '' }
 }
 
 /**
- * Kiểm tra định danh đăng nhập hợp lệ (email 10 số mới hoặc tài khoản Demo 6 số).
+ * Kiểm tra định danh đăng nhập hợp lệ (email 8 số / 10 số HCMUS hoặc Demo 6 số cũ).
  */
 export function isAllowedLoginEmail(email = '') {
   const trimmed = String(email).trim().toLowerCase()

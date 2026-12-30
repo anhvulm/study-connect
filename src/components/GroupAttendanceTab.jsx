@@ -365,7 +365,7 @@ export default function GroupAttendanceTab({
             Quản lý điểm danh buổi học ({sessions.length} buổi)
           </div>
           <p className="text-xs text-slate-500 mt-0.5">
-            Quy tắc nhóm: Thành viên vắng không phép <strong>quá 2 buổi</strong> sẽ bị gắn cảnh báo đỏ và Mentor/Trưởng nhóm có quyền mời rời nhóm.
+            Cảnh báo đỏ khi vắng không phép &gt; 2 buổi.
           </p>
         </div>
 

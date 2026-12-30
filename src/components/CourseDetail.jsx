@@ -1,7 +1,16 @@
-import { useCallback, useEffect, useMemo, useState } from 'react'
+import { useCallback, useEffect, useState } from 'react'
 import { supabase } from '../supabaseClient'
-import { WEEKDAYS, checkScheduleConflicts } from '../utils/scheduleConflict'
+import { isAdminProfile, isModeratorOrAdminProfile } from '../constants/academic'
+import {
+  canStudentJoinGroup,
+  countGroupStudents,
+  validateGroupCapacity,
+  validateGroupProposal,
+} from '../utils/domainValidation'
+import { checkScheduleConflicts } from '../utils/scheduleConflict'
 import ConfirmModal from './ConfirmModal'
+import CourseGroupModal from './CourseGroupModal'
+import ReportModal from './ReportModal'
 import {
   ACCEPTED_RESOURCE_TYPES,
   formatFileSize,
@@ -40,6 +49,10 @@ import {
   AlertTriangle,
   UploadCloud,
   Link2,
+  Flag,
+  Clock,
+  XCircle,
+  BadgeCheck,
 } from 'lucide-react'
 
 const GOALS = ['Ôn tập định kỳ', 'Qua môn', 'Săn điểm cao', 'Ôn gấp trước thi']
@@ -120,6 +133,9 @@ export default function CourseDetail({
   const [members, setMembers] = useState([])
   const [resources, setResources] = useState([])
   const [courseEnrollments, setCourseEnrollments] = useState([])
+  const [systemSettings, setSystemSettings] = useState(null)
+  const [myLedGroupCount, setMyLedGroupCount] = useState(0)
+  const [reportTarget, setReportTarget] = useState(null)
 
   // Chọn giảng viên lớp đang học của sinh viên (ưu tiên giá trị vừa chọn, fallback enrollment -> GV đầu)
   const [lecturerOverride, setLecturerOverride] = useState(null)
@@ -161,19 +177,6 @@ export default function CourseDetail({
     future_benefits: '',
   })
 
-  const [groupForm, setGroupForm] = useState({
-    name: '',
-    description: '',
-    goal: 'Ôn tập định kỳ',
-    format: 'Online',
-    day_of_week: 2,
-    start_time: '19:00',
-    end_time: '21:00',
-    schedule_text: 'Thứ 2, 19:00 - 21:00',
-    meeting_link: '',
-    max_members: profile?.is_senior ? 80 : 12,
-  })
-
   const [resourceForm, setResourceForm] = useState({
     title: '',
     url: '',
@@ -198,12 +201,6 @@ export default function CourseDetail({
   const chapters = Array.isArray(course.chapters) ? course.chapters : []
   const selectedLecturer = lecturerOverride ?? enrollment?.selected_lecturer ?? lecturers[0] ?? ''
 
-  // Kiểm tra xung đột lịch theo thời gian thực ngay khi chọn Thứ/Giờ trong form Tạo nhóm mới
-  const newGroupConflict = useMemo(
-    () => checkScheduleConflicts(groupForm, busySchedules, allMyGroups),
-    [groupForm, busySchedules, allMyGroups]
-  )
-
   useEffect(() => {
     if (!actionMsg) return
     const timer = setTimeout(() => setActionMsg(null), 3500)
@@ -215,8 +212,8 @@ export default function CourseDetail({
     const onKeyDown = (e) => {
       if (e.key === 'Escape') {
         setShowTipModal(false)
-        setShowGroupModal(false)
         setShowResourceModal(false)
+        setReportTarget(null)
       }
     }
     window.addEventListener('keydown', onKeyDown)
@@ -224,12 +221,14 @@ export default function CourseDetail({
   }, [])
 
   const fetchCourseData = useCallback(async () => {
-    // Đợt 1: chỉ lấy dữ liệu thuộc học phần hiện tại
+    // Đợt 1: chỉ lấy dữ liệu thuộc học phần hiện tại + cấu hình kiểm duyệt & số nhóm đang phụ trách
     const [
       { data: tipsData },
       { data: groupsData },
       { data: resourcesData },
       { data: enrollmentsData },
+      { data: settingsData },
+      ledCountRes,
     ] = await Promise.all([
       supabase.from('senior_tips').select('*').eq('course_id', course.id).order('created_at', { ascending: false }),
       supabase.from('study_groups').select('*').eq('course_id', course.id).order('created_at', { ascending: false }),
@@ -240,10 +239,19 @@ export default function CourseDetail({
         .eq('is_public', true)
         .order('created_at', { ascending: false }),
       supabase.from('course_enrollments').select('*').eq('course_id', course.id),
+      supabase.from('system_settings').select('*').eq('id', 1).maybeSingle(),
+      supabase
+        .from('study_groups')
+        .select('id', { count: 'exact', head: true })
+        .eq('creator_id', userId)
+        .in('approval_status', ['PENDING', 'APPROVED'])
+        .neq('status', 'Đã kết thúc'),
     ])
 
     const safeTips = tipsData || []
-    const safeGroups = groupsData || []
+    const safeGroups = (groupsData || []).filter(
+      (g) => (g.approval_status || 'APPROVED') === 'APPROVED' || g.creator_id === userId
+    )
     const safeResources = resourcesData || []
     const safeEnrollments = enrollmentsData || []
 
@@ -281,7 +289,7 @@ export default function CourseDetail({
       neededUserIds.length > 0
         ? await supabase
             .from('profiles')
-            .select('id, full_name, cohort, is_senior, major, mssv, class_name, support_course_code')
+            .select('id, full_name, cohort, is_senior, system_role, major, mssv, class_name, support_course_code')
             .in('id', neededUserIds)
         : { data: [] }
 
@@ -297,6 +305,8 @@ export default function CourseDetail({
     setMembers(safeMembers)
     setResources(safeResources)
     setCourseEnrollments(safeEnrollments)
+    if (settingsData) setSystemSettings(settingsData)
+    setMyLedGroupCount(ledCountRes.count || 0)
     setLoading(false)
   }, [course.id, userId])
 
@@ -344,23 +354,37 @@ export default function CourseDetail({
     onDataChanged?.()
   }
 
-  // Đồng bộ nhanh Thứ + giờ bắt đầu/kết thúc vào ô schedule_text trong form Tạo nhóm
-  const updateScheduleFields = (patch) => {
-    setGroupForm((prev) => {
-      const next = { ...prev, ...patch }
-      const dayLabel = WEEKDAYS.find((d) => d.value === Number(next.day_of_week))?.label || 'Thứ 2'
-      return {
-        ...next,
-        schedule_text: `${dayLabel}, ${next.start_time} - ${next.end_time}`,
-      }
-    })
+  const ensureCourseEnrolled = async () => {
+    if (isEnrolled || isAdminProfile(profile)) return true
+    const { error } = await supabase.from('course_enrollments').insert([
+      {
+        user_id: userId,
+        course_id: course.id,
+        selected_lecturer: lecturers[0] || null,
+      },
+    ])
+    if (error && error.code !== '23505') {
+      setActionMsg({ type: 'warn', text: 'Không thể đăng ký học phần: ' + error.message })
+      return false
+    }
+    return true
   }
 
   const openCreateGroupModal = () => {
-    if (!isEnrolled) {
-      setActionMsg({
-        type: 'warn',
-        text: 'Bạn cần bấm "Đăng ký học phần" trước khi tạo hoặc tham gia nhóm ôn tập của môn này.',
+    if (!isEnrolled && !isAdminProfile(profile)) {
+      setConfirmState({
+        title: 'Đăng ký học phần để tạo nhóm?',
+        description: `Bạn chưa đăng ký môn ${course.code} — ${course.name}. Đăng ký môn này ngay để tiếp tục tạo nhóm?`,
+        confirmText: 'Đăng ký môn & Tạo nhóm',
+        tone: 'primary',
+        action: async () => {
+          const ok = await ensureCourseEnrolled()
+          if (!ok) return
+          await fetchCourseData()
+          onDataChanged?.()
+          setFormError('')
+          setShowGroupModal(true)
+        },
       })
       return
     }
@@ -427,28 +451,52 @@ export default function CourseDetail({
     })
   }
 
-  const executeCreateGroup = async () => {
+  const executeCreateGroup = async (formValues) => {
     setFormError('')
+
+    const capCheck = validateGroupCapacity(formValues.max_members)
+    if (!capCheck.valid) {
+      setFormError(capCheck.error)
+      return
+    }
+
+    const isAdmin = isAdminProfile(profile)
+    const isPrivileged = isModeratorOrAdminProfile(profile)
+    const proposalCheck = validateGroupProposal({
+      name: formValues.name,
+      description: formValues.description,
+      currentLedCount: myLedGroupCount,
+      maxGroupsPerStudent: systemSettings?.max_groups_per_student ?? 3,
+      bannedKeywords: systemSettings?.banned_keywords || [],
+      canCreateGroup: profile?.can_create_group !== false,
+      createBanReason: profile?.create_ban_reason || '',
+      isPrivileged,
+      isAdmin,
+    })
+    if (!proposalCheck.valid) {
+      setFormError(proposalCheck.error)
+      return
+    }
+
     setSubmitting(true)
-
-    const maxCap = Math.min(80, Math.max(2, Number(groupForm.max_members) || 12))
-
     const { data: createdGroup, error } = await supabase
       .from('study_groups')
       .insert([
         {
           course_id: course.id,
           creator_id: userId,
-          name: groupForm.name.trim(),
-          description: groupForm.description.trim(),
-          goal: groupForm.goal,
-          format: groupForm.format,
-          day_of_week: Number(groupForm.day_of_week) || 2,
-          start_time: groupForm.start_time,
-          end_time: groupForm.end_time,
-          schedule_text: groupForm.schedule_text.trim(),
-          meeting_link: normalizeMeetingLink(groupForm.meeting_link, groupForm.format),
-          max_members: maxCap,
+          name: formValues.name.trim(),
+          description: formValues.description.trim(),
+          goal: formValues.goal,
+          format: formValues.format,
+          day_of_week: Number(formValues.day_of_week) || 2,
+          start_time: formValues.start_time,
+          end_time: formValues.end_time,
+          schedule_text: formValues.schedule_text.trim(),
+          meeting_link: normalizeMeetingLink(formValues.meeting_link, formValues.format),
+          max_members: capCheck.value,
+          requires_member_approval: Boolean(formValues.requires_member_approval),
+          ...(isAdminProfile(profile) ? { is_official: Boolean(formValues.is_official) } : {}),
           status: 'Đang mở',
         },
       ])
@@ -478,113 +526,147 @@ export default function CourseDetail({
       return
     }
 
-    setGroupForm({
-      name: '',
-      description: '',
-      goal: 'Ôn tập định kỳ',
-      format: 'Online',
-      day_of_week: 2,
-      start_time: '19:00',
-      end_time: '21:00',
-      schedule_text: 'Thứ 2, 19:00 - 21:00',
-      meeting_link: '',
-      max_members: profile?.is_senior ? 80 : 12,
-    })
     setShowGroupModal(false)
-    setActionMsg({ type: 'info', text: 'Đã tạo nhóm ôn tập mới thành công!' })
+    setActionMsg({
+      type: 'info',
+      text:
+        createdGroup.approval_status === 'PENDING'
+          ? 'Đã gửi đề xuất tạo nhóm! Nhóm sẽ mở sau khi Người kiểm duyệt / Quản trị viên duyệt.'
+          : 'Đã tạo nhóm ôn tập mới thành công!',
+    })
     await fetchCourseData()
     onDataChanged?.()
   }
 
-  const handleCreateGroup = async (e) => {
-    e.preventDefault()
-    if (!isEnrolled) {
-      setFormError('Bạn phải đăng ký học phần này trước khi tạo nhóm.')
-      return
-    }
-
-    if (newGroupConflict.hasConflict) {
+  const handleCreateGroupSubmit = async (formValues, conflict) => {
+    if (conflict?.hasConflict) {
       const details = [
-        ...newGroupConflict.busyConflicts.map((c) => `Lịch bận cá nhân: ${c.message}`),
-        ...newGroupConflict.groupConflicts.map((c) => `Trùng nhóm đang học: ${c.message}`),
+        ...conflict.busyConflicts.map((c) => `Lịch bận cá nhân: ${c.message}`),
+        ...conflict.groupConflicts.map((c) => `Trùng nhóm đang học: ${c.message}`),
       ]
       setConfirmState({
         title: 'Khung giờ tạo nhóm bị trùng lịch',
-        description: 'Khung giờ bạn chọn đang trùng với lịch hiện tại. Bạn vẫn muốn tạo nhóm chứ?',
+        description: 'Khung giờ bạn chọn đang trùng với lịch hiện tại. Bạn vẫn muốn tiếp tục chứ?',
         details,
         confirmText: 'Vẫn tạo nhóm',
         tone: 'warn',
-        action: executeCreateGroup,
+        action: () => executeCreateGroup(formValues),
       })
       return
     }
 
-    await executeCreateGroup()
+    await executeCreateGroup(formValues)
   }
 
   const handleJoinGroup = async (group) => {
-    if (!isEnrolled) {
-      setActionMsg({
-        type: 'warn',
-        text: 'Quy định: Sinh viên chỉ được đăng ký nhóm thuộc môn đang học. Hãy bấm "Đăng ký học phần" ở đầu trang.',
-      })
-      return
-    }
-
     const groupMembers = members.filter((m) => m.group_id === group.id)
-    const studentCount = groupMembers.filter((m) => m.role !== 'mentor').length
+    const myMembership = groupMembers.find((m) => m.user_id === userId)
     const isMentorJoining = Boolean(profile?.is_senior)
 
-    // Mentor không tính vào sức chứa tối đa của nhóm
-    if (!isMentorJoining && studentCount >= group.max_members) {
-      setActionMsg({ type: 'warn', text: 'Nhóm đã đạt sức chứa sinh viên tối đa.' })
+    const joinCheck = canStudentJoinGroup({
+      members: groupMembers,
+      maxMembers: group.max_members,
+      status: group.status || 'Đang mở',
+      approvalStatus: group.approval_status || 'APPROVED',
+      isLocked: Boolean(group.is_locked),
+      requiresMemberApproval: Boolean(group.requires_member_approval),
+      isEnrolled: true,
+      alreadyMember: Boolean(myMembership),
+      isMentorJoining,
+    })
+
+    if (!joinCheck.allowed) {
+      setActionMsg({ type: 'warn', text: joinCheck.reason })
       return
     }
 
-    if (!isMentorJoining && (group.status || 'Đang mở') !== 'Đang mở') {
-      setActionMsg({ type: 'warn', text: `Nhóm đang ở trạng thái "${group.status}", không nhận thêm sinh viên mới.` })
-      return
-    }
+    const willAutoEnroll = !isEnrolled && !isAdminProfile(profile)
 
-    const doJoin = async () => {
+    const doEnrollAndJoin = async () => {
+      if (willAutoEnroll) {
+        const enrolledOk = await ensureCourseEnrolled()
+        if (!enrolledOk) return
+      }
+
       const { error } = await supabase.from('group_members').insert([
         {
           group_id: group.id,
           user_id: userId,
           role: isMentorJoining ? 'mentor' : 'member',
-          status: 'ACCEPTED',
+          status: joinCheck.pendingApproval ? 'PENDING' : 'ACCEPTED',
         },
       ])
+
       if (error) {
         setActionMsg({ type: 'warn', text: 'Không thể tham gia nhóm: ' + error.message })
         await fetchCourseData()
         onDataChanged?.()
         return
       }
-      setActionMsg({ type: 'info', text: `Bạn đã tham gia nhóm "${group.name}".` })
+
+      const successText = willAutoEnroll
+        ? joinCheck.pendingApproval
+          ? `Đã đăng ký môn ${course.code} và gửi yêu cầu xin vào nhóm "${group.name}". Chờ Trưởng nhóm/Mentor duyệt.`
+          : `Đã đăng ký môn ${course.code} và tham gia nhóm "${group.name}".`
+        : joinCheck.pendingApproval
+        ? `Đã gửi yêu cầu xin vào nhóm "${group.name}". Chờ Trưởng nhóm/Mentor duyệt.`
+        : `Bạn đã tham gia nhóm "${group.name}".`
+
+      setActionMsg({ type: 'info', text: successText })
       await fetchCourseData()
       onDataChanged?.()
     }
 
-    // Cảnh báo xung đột lịch bận hoặc trùng giờ với nhóm khác trước khi cho đăng ký
     const conflict = checkScheduleConflicts(group, busySchedules, allMyGroups, group.id)
-    if (conflict.hasConflict) {
-      const details = [
-        ...conflict.busyConflicts.map((c) => `Trùng lịch bận cá nhân: ${c.message}`),
-        ...conflict.groupConflicts.map((c) => `Trùng nhóm đang tham gia: ${c.message}`),
-      ]
+    const conflictDetails = conflict.hasConflict
+      ? [
+          ...conflict.busyConflicts.map((c) => `Trùng lịch bận cá nhân: ${c.message}`),
+          ...conflict.groupConflicts.map((c) => `Trùng nhóm đang tham gia: ${c.message}`),
+        ]
+      : []
+
+    if (willAutoEnroll) {
       setConfirmState({
-        title: `Cảnh báo xung đột lịch — ${group.name}`,
-        description: 'Khung giờ học của nhóm này bị trùng với lịch hiện tại của bạn. Bạn vẫn muốn đăng ký chứ?',
-        details,
-        confirmText: 'Vẫn đăng ký nhóm',
-        tone: 'warn',
-        action: doJoin,
+        title: joinCheck.pendingApproval ? 'Đăng ký môn & Xin vào nhóm?' : 'Đăng ký môn & Tham gia nhóm?',
+        description: `Hệ thống sẽ tự động đăng ký học phần ${course.code} — ${course.name} và ${
+          joinCheck.pendingApproval ? 'gửi yêu cầu xin vào' : 'đưa bạn vào'
+        } nhóm "${group.name}".`,
+        details: conflictDetails,
+        confirmText: joinCheck.pendingApproval ? 'Đăng ký môn & Xin vào' : 'Đăng ký môn & Vào nhóm',
+        tone: conflict.hasConflict ? 'warn' : 'primary',
+        action: doEnrollAndJoin,
       })
       return
     }
 
-    await doJoin()
+    if (conflict.hasConflict) {
+      setConfirmState({
+        title: `Cảnh báo xung đột lịch — ${group.name}`,
+        description: 'Khung giờ học của nhóm này bị trùng với lịch hiện tại của bạn. Bạn vẫn muốn tiếp tục chứ?',
+        details: conflictDetails,
+        confirmText: joinCheck.pendingApproval ? 'Vẫn xin vào nhóm' : 'Vẫn tham gia nhóm',
+        tone: 'warn',
+        action: doEnrollAndJoin,
+      })
+      return
+    }
+
+    await doEnrollAndJoin()
+  }
+
+  const handleCancelJoinRequest = async (group) => {
+    const { error } = await supabase
+      .from('group_members')
+      .delete()
+      .eq('group_id', group.id)
+      .eq('user_id', userId)
+    if (error) {
+      setActionMsg({ type: 'warn', text: 'Không thể hủy yêu cầu: ' + error.message })
+      return
+    }
+    setActionMsg({ type: 'info', text: `Đã hủy yêu cầu xin vào nhóm "${group.name}".` })
+    await fetchCourseData()
+    onDataChanged?.()
   }
 
   const handleLeaveGroup = (groupId) => {
@@ -716,13 +798,14 @@ export default function CourseDetail({
 
   const filteredGroups = groups.filter((g) => {
     const groupMembers = members.filter((m) => m.group_id === g.id)
-    const studentCount = groupMembers.filter((m) => m.role !== 'mentor').length
+    const studentCount = countGroupStudents(groupMembers)
     const isFull = studentCount >= g.max_members
     const isClosed = (g.status || 'Đang mở') !== 'Đang mở'
+    const isNotApproved = (g.approval_status || 'APPROVED') !== 'APPROVED'
 
     if (goalFilter !== 'Tất cả' && g.goal !== goalFilter) return false
     if (formatFilter !== 'Tất cả' && g.format !== formatFilter) return false
-    if (onlyAvailable && (isFull || isClosed)) return false
+    if (onlyAvailable && (isFull || isClosed || Boolean(g.is_locked) || isNotApproved)) return false
     if (onlyNoConflict) {
       const conflict = checkScheduleConflicts(g, busySchedules, allMyGroups, g.id)
       if (conflict.hasConflict) return false
@@ -739,7 +822,13 @@ export default function CourseDetail({
     return true
   })
 
-  const myGroups = groups.filter((g) => members.some((m) => m.group_id === g.id && m.user_id === userId))
+  const myGroups = groups.filter(
+    (g) =>
+      (g.approval_status || 'APPROVED') === 'APPROVED' &&
+      members.some(
+        (m) => m.group_id === g.id && m.user_id === userId && (m.status || 'ACCEPTED') === 'ACCEPTED'
+      )
+  )
 
   const filteredResources = resources.filter((r) => {
     if (tagFilter !== 'Tất cả' && r.tag !== tagFilter) return false
@@ -844,13 +933,29 @@ export default function CourseDetail({
                     <span className="font-semibold">({tipUpvotes.length})</span>
                   </button>
 
-                  {tip.author_id === userId && (
+                  {tip.author_id === userId ? (
                     <button
                       onClick={() => handleDeleteTip(tip.id)}
                       title="Xóa bài chia sẻ"
                       className="p-1.5 rounded-lg border border-transparent text-slate-400 hover:text-red-600 hover:bg-red-50 hover:border-red-200 transition cursor-pointer"
                     >
                       <Trash2 className="w-4 h-4" />
+                    </button>
+                  ) : (
+                    <button
+                      onClick={() =>
+                        setReportTarget({
+                          target_type: 'tip',
+                          target_id: tip.id,
+                          group_id: null,
+                          label: `Bài chia sẻ: ${tip.title}`,
+                          evidence_snapshot: `[${course.code}] Bài chia sẻ: ${tip.title} | ${tip.study_experience}`,
+                        })
+                      }
+                      title="Báo cáo vi phạm"
+                      className="p-1.5 rounded-lg border border-transparent text-slate-400 hover:text-red-600 hover:bg-red-50 hover:border-red-200 transition cursor-pointer"
+                    >
+                      <Flag className="w-4 h-4" />
                     </button>
                   )}
                 </div>
@@ -886,9 +991,7 @@ export default function CourseDetail({
           <Users className="w-7 h-7 text-[#0f6cbf] mx-auto mb-2 opacity-75" />
           <p className="text-sm font-medium text-slate-700">Chưa có nhóm ôn tập nào khớp với bộ lọc.</p>
           <p className="text-xs text-slate-500 mt-1">
-            {isEnrolled
-              ? 'Bấm "Tạo nhóm mới" hoặc nới lỏng bộ lọc để xem thêm nhóm khác.'
-              : 'Đăng ký học phần này để tạo hoặc tham gia nhóm ôn tập cùng lớp.'}
+            Bấm &quot;Tạo nhóm mới&quot; hoặc nới lỏng bộ lọc để xem thêm nhóm khác.
           </p>
         </div>
       )
@@ -898,25 +1001,61 @@ export default function CourseDetail({
       <div className="divide-y divide-[#eaedf0] border border-[#dce3ea] rounded-xl overflow-hidden bg-white">
         {list.map((group) => {
           const groupMembers = members.filter((m) => m.group_id === group.id)
-          const mentorMembers = groupMembers.filter((m) => m.role === 'mentor')
-          const studentMembers = groupMembers.filter((m) => m.role !== 'mentor')
-
-          const studentCount = studentMembers.length
+          const acceptedMembers = groupMembers.filter((m) => (m.status || 'ACCEPTED') === 'ACCEPTED')
+          const mentorMembers = acceptedMembers.filter((m) => m.role === 'mentor')
+          const studentCount = countGroupStudents(groupMembers)
           const ratio = Math.min(100, Math.round((studentCount / Math.max(1, group.max_members)) * 100))
-          const isMember = groupMembers.some((m) => m.user_id === userId)
+
+          const myMembership = groupMembers.find((m) => m.user_id === userId)
+          const isAcceptedMember = Boolean(myMembership && (myMembership.status || 'ACCEPTED') === 'ACCEPTED')
+          const isPendingMember = Boolean(myMembership && myMembership.status === 'PENDING')
           const isCreator = group.creator_id === userId
-          const isFull = !profile?.is_senior && studentCount >= group.max_members
-          const isGroupClosed = !profile?.is_senior && (group.status || 'Đang mở') !== 'Đang mở'
+          const isMentorJoining = Boolean(profile?.is_senior)
+
+          const approvalStatus = group.approval_status || 'APPROVED'
+          const isLocked = Boolean(group.is_locked)
+          const isFull = !isMentorJoining && studentCount >= group.max_members
+          const canOpenRoom = isAcceptedMember && approvalStatus === 'APPROVED'
+
+          const joinCheck = canStudentJoinGroup({
+            members: groupMembers,
+            maxMembers: group.max_members,
+            status: group.status || 'Đang mở',
+            approvalStatus,
+            isLocked,
+            requiresMemberApproval: Boolean(group.requires_member_approval),
+            isEnrolled: true,
+            alreadyMember: Boolean(myMembership),
+            isMentorJoining,
+          })
+
           const creatorProfile = profilesMap[group.creator_id]
           const conflict = checkScheduleConflicts(group, busySchedules, allMyGroups, group.id)
+
+          const disabledLabel =
+            approvalStatus === 'PENDING'
+              ? 'Chờ duyệt'
+              : approvalStatus === 'REJECTED'
+              ? 'Bị từ chối'
+              : isLocked
+              ? 'Tạm khóa'
+              : !isMentorJoining && (group.status || 'Đang mở') !== 'Đang mở'
+              ? group.status
+              : isFull
+              ? 'Nhóm đã đầy'
+              : 'Không khả dụng'
 
           return (
             <div
               key={group.id}
               className={`p-4 sm:p-5 transition ${
-                conflict.hasConflict
+                isLocked || approvalStatus === 'REJECTED'
+                  ? 'bg-red-50/25'
+                  : approvalStatus === 'PENDING'
+                  ? 'bg-amber-50/35'
+                  : conflict.hasConflict
                   ? 'bg-red-50/35 hover:bg-red-50/55'
-                  : isMember
+                  : isAcceptedMember
                   ? 'bg-[#f6faff]'
                   : 'bg-white hover:bg-[#fafcfe]'
               }`}
@@ -925,14 +1064,22 @@ export default function CourseDetail({
                 <div className="flex items-start gap-3.5 min-w-0 flex-1">
                   <div
                     className={`w-10 h-10 rounded-lg border flex items-center justify-center shrink-0 mt-0.5 ${
-                      conflict.hasConflict
+                      isLocked
                         ? 'bg-red-100 border-red-300 text-red-700'
-                        : isMember
+                        : conflict.hasConflict
+                        ? 'bg-red-100 border-red-300 text-red-700'
+                        : canOpenRoom
                         ? 'bg-[#0f6cbf] border-[#0f6cbf] text-white'
                         : 'bg-[#eef5fc] border-[#cfe2f7] text-[#0f6cbf]'
                     }`}
                   >
-                    {conflict.hasConflict ? <AlertTriangle className="w-5 h-5" /> : <Users className="w-5 h-5" />}
+                    {isLocked ? (
+                      <Lock className="w-5 h-5" />
+                    ) : conflict.hasConflict ? (
+                      <AlertTriangle className="w-5 h-5" />
+                    ) : (
+                      <Users className="w-5 h-5" />
+                    )}
                   </div>
 
                   <div className="min-w-0 flex-1">
@@ -944,17 +1091,53 @@ export default function CourseDetail({
                       )}
 
                       <button
-                        onClick={() => isMember && onSelectGroup(group)}
+                        onClick={() => canOpenRoom && onSelectGroup(group)}
                         className={`text-[15px] font-semibold text-left leading-snug ${
-                          isMember ? 'text-[#0f6cbf] hover:underline cursor-pointer' : 'text-[#1d2125]'
+                          canOpenRoom ? 'text-[#0f6cbf] hover:underline cursor-pointer' : 'text-[#1d2125]'
                         }`}
                       >
                         {group.name}
                       </button>
 
-                      {isMember && (
+                      {group.is_official && (
+                        <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full bg-indigo-50 border border-indigo-300 text-indigo-800 text-[11px] font-semibold">
+                          <BadgeCheck className="w-3 h-3" /> Nhóm chính thức
+                        </span>
+                      )}
+
+                      {isLocked && (
+                        <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full bg-red-100 border border-red-300 text-red-700 text-[11px] font-bold">
+                          <Lock className="w-3 h-3" /> Tạm khóa
+                        </span>
+                      )}
+
+                      {approvalStatus === 'PENDING' && (
+                        <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full bg-amber-100 border border-amber-300 text-amber-800 text-[11px] font-semibold">
+                          <Clock className="w-3 h-3" /> Chờ duyệt
+                        </span>
+                      )}
+
+                      {approvalStatus === 'REJECTED' && (
+                        <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full bg-red-100 border border-red-300 text-red-700 text-[11px] font-semibold">
+                          <XCircle className="w-3 h-3" /> Bị từ chối
+                        </span>
+                      )}
+
+                      {group.requires_member_approval && (
+                        <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full bg-slate-100 border border-slate-300 text-slate-700 text-[11px] font-medium">
+                          <UserCheck className="w-3 h-3" /> Duyệt thành viên
+                        </span>
+                      )}
+
+                      {isAcceptedMember && approvalStatus === 'APPROVED' && (
                         <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full bg-emerald-50 border border-emerald-200 text-emerald-700 text-[11px] font-semibold">
                           <CheckCircle2 className="w-3 h-3" /> Đã tham gia
+                        </span>
+                      )}
+
+                      {isPendingMember && (
+                        <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full bg-amber-50 border border-amber-300 text-amber-800 text-[11px] font-semibold">
+                          <Clock className="w-3 h-3" /> Chờ duyệt vào nhóm
                         </span>
                       )}
 
@@ -988,6 +1171,18 @@ export default function CourseDetail({
 
                     {group.description && (
                       <p className="text-[13px] text-slate-600 mt-1.5 leading-relaxed">{group.description}</p>
+                    )}
+
+                    {isLocked && group.locked_reason && (
+                      <div className="mt-2 p-2.5 rounded-lg bg-red-50 border border-red-200 text-[11.5px] text-red-800">
+                        <strong>Lý do tạm khóa:</strong> {group.locked_reason}
+                      </div>
+                    )}
+
+                    {approvalStatus === 'REJECTED' && group.rejection_reason && (
+                      <div className="mt-2 p-2.5 rounded-lg bg-red-50 border border-red-200 text-[11.5px] text-red-800">
+                        <strong>Lý do từ chối:</strong> {group.rejection_reason}
+                      </div>
                     )}
 
                     {/* Khung chi tiết cảnh báo xung đột lịch */}
@@ -1065,7 +1260,7 @@ export default function CourseDetail({
                       </div>
 
                       <div className="flex items-center -space-x-1.5">
-                        {groupMembers.slice(0, 6).map((m) => {
+                        {acceptedMembers.slice(0, 6).map((m) => {
                           const mp = profilesMap[m.user_id]
                           return (
                             <div
@@ -1081,9 +1276,9 @@ export default function CourseDetail({
                             </div>
                           )
                         })}
-                        {groupMembers.length > 6 && (
+                        {acceptedMembers.length > 6 && (
                           <div className="w-7 h-7 rounded-full border-2 border-white bg-slate-100 text-slate-600 text-[10px] font-bold flex items-center justify-center">
-                            +{groupMembers.length - 6}
+                            +{acceptedMembers.length - 6}
                           </div>
                         )}
                       </div>
@@ -1093,15 +1288,21 @@ export default function CourseDetail({
 
                 {/* Cột nút hành động bên phải */}
                 <div className="flex md:flex-col items-center md:items-end justify-end gap-2 shrink-0 pt-1">
-                  {isMember ? (
+                  {isAcceptedMember ? (
                     <>
-                      <button
-                        onClick={() => onSelectGroup(group)}
-                        className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-lg bg-[#0f6cbf] hover:bg-[#0b5aa0] text-white text-xs font-semibold transition cursor-pointer"
-                      >
-                        <span>Vào phòng nhóm</span>
-                        <ArrowRight className="w-3.5 h-3.5" />
-                      </button>
+                      {canOpenRoom ? (
+                        <button
+                          onClick={() => onSelectGroup(group)}
+                          className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-lg bg-[#0f6cbf] hover:bg-[#0b5aa0] text-white text-xs font-semibold transition cursor-pointer"
+                        >
+                          <span>Vào phòng nhóm</span>
+                          <ArrowRight className="w-3.5 h-3.5" />
+                        </button>
+                      ) : (
+                        <span className="inline-flex items-center gap-1 px-3 py-1.5 rounded-lg bg-slate-100 border border-slate-200 text-slate-600 text-xs font-medium">
+                          {approvalStatus === 'PENDING' ? 'Đang chờ kiểm duyệt' : 'Đã bị từ chối'}
+                        </span>
+                      )}
 
                       {!isCreator ? (
                         <button
@@ -1115,43 +1316,77 @@ export default function CourseDetail({
                           onClick={() => handleDeleteGroup(group.id)}
                           className="inline-flex items-center gap-1 px-2.5 py-1 rounded-md border border-red-200 bg-white hover:bg-red-50 text-red-600 text-[11px] font-medium transition cursor-pointer"
                         >
-                          <Trash2 className="w-3 h-3" /> Xóa nhóm
+                          <Trash2 className="w-3 h-3" /> {approvalStatus === 'APPROVED' ? 'Xóa nhóm' : 'Xóa đề xuất'}
                         </button>
                       )}
                     </>
-                  ) : !isEnrolled ? (
+                  ) : isPendingMember ? (
+                    <>
+                      <span className="inline-flex items-center gap-1 px-3 py-1.5 rounded-lg bg-amber-50 border border-amber-300 text-amber-800 text-xs font-semibold">
+                        <Clock className="w-3.5 h-3.5" /> Đang chờ duyệt
+                      </span>
+                      <button
+                        onClick={() => handleCancelJoinRequest(group)}
+                        className="inline-flex items-center gap-1 px-2.5 py-1 rounded-md border border-slate-300 bg-white hover:border-red-300 hover:bg-red-50 hover:text-red-700 text-[11px] font-medium text-slate-600 transition cursor-pointer"
+                      >
+                        <X className="w-3 h-3" /> Hủy yêu cầu
+                      </button>
+                    </>
+                  ) : !joinCheck.allowed ? (
                     <button
-                      onClick={() => onToggleEnroll && onToggleEnroll()}
-                      title="Bạn cần đăng ký học phần này để vào nhóm"
-                      className="inline-flex items-center gap-1.5 px-3 py-2 rounded-lg bg-amber-50 hover:bg-amber-100 border border-amber-300 text-amber-900 text-xs font-semibold transition cursor-pointer"
+                      disabled
+                      className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-lg bg-slate-200 text-slate-500 text-xs font-semibold cursor-not-allowed"
                     >
                       <Lock className="w-3.5 h-3.5" />
-                      <span>Đăng ký môn để vào</span>
+                      <span>{disabledLabel}</span>
                     </button>
                   ) : (
                     <button
-                      disabled={isFull || isGroupClosed}
                       onClick={() => handleJoinGroup(group)}
-                      className={`inline-flex items-center gap-1.5 px-3.5 py-2 rounded-lg disabled:bg-slate-200 disabled:text-slate-500 text-white text-xs font-semibold transition cursor-pointer ${
+                      className={`inline-flex items-center gap-1.5 px-3.5 py-2 rounded-lg text-white text-xs font-semibold transition cursor-pointer ${
                         conflict.hasConflict
                           ? 'bg-amber-600 hover:bg-amber-700'
+                          : joinCheck.pendingApproval
+                          ? 'bg-[#0f6cbf] hover:bg-[#0b5aa0]'
                           : 'bg-emerald-600 hover:bg-emerald-700'
                       }`}
                     >
-                      {conflict.hasConflict && !isGroupClosed ? (
+                      {conflict.hasConflict ? (
                         <AlertTriangle className="w-3.5 h-3.5" />
+                      ) : joinCheck.pendingApproval ? (
+                        <UserCheck className="w-3.5 h-3.5" />
                       ) : (
                         <UserPlus className="w-3.5 h-3.5" />
                       )}
                       <span>
-                        {isGroupClosed
-                          ? group.status
-                          : isFull
-                          ? 'Nhóm đã đầy'
+                        {joinCheck.pendingApproval
+                          ? conflict.hasConflict
+                            ? 'Xin vào (Trùng lịch)'
+                            : 'Xin vào nhóm'
                           : conflict.hasConflict
-                          ? 'Vẫn đăng ký (Trùng lịch)'
-                          : 'Đăng ký vào nhóm'}
+                          ? 'Tham gia (Trùng lịch)'
+                          : 'Tham gia nhóm'}
                       </span>
+                    </button>
+                  )}
+
+                  {approvalStatus === 'APPROVED' && group.creator_id !== userId && (
+                    <button
+                      type="button"
+                      onClick={() =>
+                        setReportTarget({
+                          target_type: 'group',
+                          target_id: group.id,
+                          group_id: group.id,
+                          label: `Nhóm ${group.name}`,
+                          evidence_snapshot: `[${course.code}] Nhóm: ${group.name} | Lịch: ${group.schedule_text}${
+                            group.description ? ' | ' + group.description : ''
+                          }`,
+                        })
+                      }
+                      className="inline-flex items-center gap-1 px-2 py-1 rounded-md text-[11px] font-medium text-slate-400 hover:text-red-600 hover:bg-red-50 transition cursor-pointer"
+                    >
+                      <Flag className="w-3 h-3" /> Báo cáo
                     </button>
                   )}
                 </div>
@@ -1230,13 +1465,29 @@ export default function CourseDetail({
                 >
                   {res.storage_path ? 'Tải / Mở file' : 'Mở link'}
                 </a>
-                {res.uploader_id === userId && (
+                {res.uploader_id === userId ? (
                   <button
                     onClick={() => handleDeleteResource(res)}
                     title="Xóa tài liệu"
                     className="p-1.5 rounded-lg text-slate-400 hover:text-red-600 hover:bg-red-50 transition cursor-pointer"
                   >
                     <Trash2 className="w-4 h-4" />
+                  </button>
+                ) : (
+                  <button
+                    onClick={() =>
+                      setReportTarget({
+                        target_type: 'resource',
+                        target_id: res.id,
+                        group_id: res.group_id || null,
+                        label: `Tài liệu: ${res.title}`,
+                        evidence_snapshot: `[${course.code}] Tài liệu: ${res.title} | URL: ${res.url}`,
+                      })
+                    }
+                    title="Báo cáo vi phạm"
+                    className="p-1.5 rounded-lg text-slate-400 hover:text-red-600 hover:bg-red-50 transition cursor-pointer"
+                  >
+                    <Flag className="w-4 h-4" />
                   </button>
                 )}
               </div>
@@ -1499,19 +1750,19 @@ export default function CourseDetail({
                   )}
 
                   {!isEnrolled ? (
-                    <div className="p-3.5 rounded-xl border border-amber-200 bg-amber-50/60 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
-                      <div className="flex items-center gap-2.5 text-xs sm:text-sm text-amber-900">
-                        <Lock className="w-4 h-4 text-amber-600 shrink-0" />
+                    <div className="p-3.5 rounded-xl border border-[#cfe2f7] bg-[#f4f9ff] flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+                      <div className="flex items-center gap-2.5 text-xs sm:text-sm text-[#004494]">
+                        <Info className="w-4 h-4 text-[#0f6cbf] shrink-0" />
                         <span>
-                          Bạn chưa đăng ký học phần <strong>{course.code}</strong>. Hãy đăng ký môn để mở quyền tham gia hoặc tạo nhóm ôn tập.
+                          Chưa đăng ký học phần <strong>{course.code}</strong>. Khi tham gia hoặc tạo nhóm, hệ thống sẽ tự đăng ký môn này cho bạn.
                         </span>
                       </div>
                       {onToggleEnroll && (
                         <button
                           onClick={onToggleEnroll}
-                          className="px-3 py-1.5 rounded-lg bg-amber-600 hover:bg-amber-700 text-white text-xs font-semibold cursor-pointer shrink-0 self-start sm:self-center"
+                          className="px-3 py-1.5 rounded-lg bg-[#004494] hover:bg-[#003575] text-white text-xs font-semibold cursor-pointer shrink-0 self-start sm:self-center"
                         >
-                          Đăng ký môn ngay
+                          Đăng ký môn
                         </button>
                       )}
                     </div>
@@ -1774,9 +2025,6 @@ export default function CourseDetail({
           <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 pb-4 border-b border-slate-200">
             <div>
               <h2 className="text-lg font-bold text-[#1d2125]">Góc Cố vấn Khóa trên</h2>
-              <p className="text-xs text-slate-500 mt-0.5">
-                Kinh nghiệm ôn thi thực chiến và giải thích vai trò môn {course.name} trong các năm tiếp theo.
-              </p>
             </div>
             <div className="flex items-center gap-2">
               <select
@@ -1808,7 +2056,7 @@ export default function CourseDetail({
             <div>
               <h2 className="text-lg font-bold text-[#1d2125]">Tự đăng ký Nhóm ôn tập</h2>
               <p className="text-xs text-slate-500 mt-0.5">
-                Tự động đối chiếu với <strong>{busySchedules.length} khung lịch bận</strong> cá nhân và lịch các nhóm bạn đang học.
+                Đối chiếu <strong>{busySchedules.length}</strong> khung lịch bận
               </p>
             </div>
             <button
@@ -1878,9 +2126,6 @@ export default function CourseDetail({
           <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 pb-4 border-b border-slate-200">
             <div>
               <h2 className="text-lg font-bold text-[#1d2125]">Kho Tài liệu công khai môn {course.name}</h2>
-              <p className="text-xs text-slate-500 mt-0.5">
-                Bao gồm tài liệu chia sẻ công khai và tài liệu nội bộ nhóm đã đạt tối thiểu 60% thành viên đồng ý công khai.
-              </p>
             </div>
             <button
               onClick={() => {
@@ -1929,9 +2174,6 @@ export default function CourseDetail({
         <div className="animate-fade-in space-y-4">
           <div className="pb-3 border-b border-slate-200">
             <h2 className="text-lg font-bold text-[#1d2125]">Thành viên học phần ({participants.length})</h2>
-            <p className="text-xs text-slate-500 mt-0.5">
-              Gồm các Mentor cố vấn và toàn bộ sinh viên đã đăng ký học phần hoặc đang tham gia nhóm ôn tập.
-            </p>
           </div>
 
           <div className="border border-[#dce3ea] rounded-xl overflow-hidden bg-white">
@@ -2023,10 +2265,7 @@ export default function CourseDetail({
             className="bg-white border border-slate-200 rounded-2xl shadow-2xl w-full max-w-lg p-6 animate-fade-in"
           >
             <div className="flex items-center justify-between pb-3 mb-4 border-b border-slate-200">
-              <div>
-                <h2 className="text-base font-bold text-slate-900">Chia sẻ kinh nghiệm môn {course.name}</h2>
-                <p className="text-xs text-slate-500 mt-0.5">Nhấn Esc để đóng nhanh hộp thoại</p>
-              </div>
+              <h2 className="text-base font-bold text-slate-900">Chia sẻ kinh nghiệm môn {course.name}</h2>
               <button onClick={() => setShowTipModal(false)} className="text-slate-400 hover:text-slate-700 cursor-pointer">
                 <X className="w-5 h-5" />
               </button>
@@ -2099,203 +2338,18 @@ export default function CourseDetail({
       )}
 
       {showGroupModal && (
-        <div
-          onClick={() => setShowGroupModal(false)}
-          className="fixed inset-0 bg-slate-900/45 backdrop-blur-[2px] flex items-center justify-center p-4 z-50"
-        >
-          <div
-            onClick={(e) => e.stopPropagation()}
-            className="bg-white border border-slate-200 rounded-2xl shadow-2xl w-full max-w-lg p-6 max-h-[90vh] overflow-y-auto animate-fade-in"
-          >
-            <div className="flex items-center justify-between pb-3 mb-4 border-b border-slate-200">
-              <div>
-                <h2 className="text-base font-bold text-slate-900">Tạo nhóm ôn tập mới</h2>
-                <p className="text-xs text-slate-500 mt-0.5">
-                  Sức chứa tối đa 80 sinh viên (Mentor không tính vào giới hạn sức chứa)
-                </p>
-              </div>
-              <button onClick={() => setShowGroupModal(false)} className="text-slate-400 hover:text-slate-700 cursor-pointer">
-                <X className="w-5 h-5" />
-              </button>
-            </div>
-
-            {formError && (
-              <div className="mb-3 p-2.5 rounded-lg bg-red-50 border border-red-200 text-red-700 text-xs">{formError}</div>
-            )}
-
-            <form onSubmit={handleCreateGroup} className="space-y-3.5">
-              <div>
-                <label className="block text-xs font-semibold text-slate-700 mb-1">Tên nhóm</label>
-                <input
-                  type="text"
-                  required
-                  placeholder={`VD: ${course.name} - Nhóm giải đề tối Thứ 3`}
-                  value={groupForm.name}
-                  onChange={(e) => setGroupForm({ ...groupForm, name: e.target.value })}
-                  className="w-full px-3 py-2 border border-slate-300 rounded-lg text-sm focus:outline-none focus:border-[#0f6cbf] focus:ring-2 focus:ring-[#0f6cbf]/15"
-                />
-              </div>
-
-              <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
-                <div>
-                  <label className="block text-xs font-semibold text-slate-700 mb-1">Mục tiêu</label>
-                  <select
-                    value={groupForm.goal}
-                    onChange={(e) => setGroupForm({ ...groupForm, goal: e.target.value })}
-                    className="w-full px-2.5 py-2 border border-slate-300 rounded-lg text-sm bg-white focus:outline-none focus:border-[#0f6cbf]"
-                  >
-                    {GOALS.map((g) => (
-                      <option key={g} value={g}>{g}</option>
-                    ))}
-                  </select>
-                </div>
-
-                <div>
-                  <label className="block text-xs font-semibold text-slate-700 mb-1">Hình thức</label>
-                  <select
-                    value={groupForm.format}
-                    onChange={(e) => setGroupForm({ ...groupForm, format: e.target.value })}
-                    className="w-full px-2.5 py-2 border border-slate-300 rounded-lg text-sm bg-white focus:outline-none focus:border-[#0f6cbf]"
-                  >
-                    {FORMATS.map((f) => (
-                      <option key={f} value={f}>{f}</option>
-                    ))}
-                  </select>
-                </div>
-
-                <div>
-                  <label className="block text-xs font-semibold text-slate-700 mb-1">Sức chứa SV (≤ 80)</label>
-                  <input
-                    type="number"
-                    min="2"
-                    max="80"
-                    value={groupForm.max_members}
-                    onChange={(e) => setGroupForm({ ...groupForm, max_members: e.target.value })}
-                    className="w-full px-3 py-2 border border-slate-300 rounded-lg text-sm focus:outline-none focus:border-[#0f6cbf]"
-                  />
-                </div>
-              </div>
-
-              {/* Chọn Thứ & Khung giờ chuẩn hóa + cảnh báo trùng lịch thời gian thực */}
-              <div className="grid grid-cols-3 gap-3">
-                <div>
-                  <label className="block text-xs font-semibold text-slate-700 mb-1">Thứ học chính</label>
-                  <select
-                    value={groupForm.day_of_week}
-                    onChange={(e) => updateScheduleFields({ day_of_week: Number(e.target.value) })}
-                    className="w-full px-2.5 py-2 border border-slate-300 rounded-lg text-sm bg-white focus:outline-none focus:border-[#0f6cbf]"
-                  >
-                    {WEEKDAYS.map((d) => (
-                      <option key={d.value} value={d.value}>{d.label}</option>
-                    ))}
-                  </select>
-                </div>
-                <div>
-                  <label className="block text-xs font-semibold text-slate-700 mb-1">Bắt đầu</label>
-                  <input
-                    type="time"
-                    value={groupForm.start_time}
-                    onChange={(e) => updateScheduleFields({ start_time: e.target.value })}
-                    className="w-full px-2.5 py-2 border border-slate-300 rounded-lg text-sm focus:outline-none focus:border-[#0f6cbf]"
-                  />
-                </div>
-                <div>
-                  <label className="block text-xs font-semibold text-slate-700 mb-1">Kết thúc</label>
-                  <input
-                    type="time"
-                    value={groupForm.end_time}
-                    onChange={(e) => updateScheduleFields({ end_time: e.target.value })}
-                    className="w-full px-2.5 py-2 border border-slate-300 rounded-lg text-sm focus:outline-none focus:border-[#0f6cbf]"
-                  />
-                </div>
-              </div>
-
-              {newGroupConflict.hasConflict && (
-                <div className="p-3 rounded-xl bg-red-50 border border-red-300 text-xs text-red-800 space-y-1 animate-fade-in">
-                  <div className="font-bold flex items-center gap-1.5 text-red-900">
-                    <AlertTriangle className="w-4 h-4 text-red-600 shrink-0" />
-                    Khung giờ này đang trùng lịch của bạn:
-                  </div>
-                  {newGroupConflict.busyConflicts.map((c, idx) => (
-                    <div key={`nb-${idx}`} className="pl-5">
-                      • Lịch bận cá nhân: {c.message}
-                    </div>
-                  ))}
-                  {newGroupConflict.groupConflicts.map((c, idx) => (
-                    <div key={`ng-${idx}`} className="pl-5">
-                      • Nhóm đang học: {c.message}
-                    </div>
-                  ))}
-                </div>
-              )}
-
-              <div>
-                <label className="block text-xs font-semibold text-slate-700 mb-1">Mô tả lịch hiển thị</label>
-                <input
-                  type="text"
-                  required
-                  placeholder="VD: Thứ 2, 19:00 - 21:00"
-                  value={groupForm.schedule_text}
-                  onChange={(e) => setGroupForm({ ...groupForm, schedule_text: e.target.value })}
-                  className="w-full px-3 py-2 border border-slate-300 rounded-lg text-sm focus:outline-none focus:border-[#0f6cbf] focus:ring-2 focus:ring-[#0f6cbf]/15"
-                />
-              </div>
-
-              <div>
-                <label className="block text-xs font-semibold text-slate-700 mb-1">
-                  Link phòng họp / Địa điểm (không bắt buộc)
-                </label>
-                <input
-                  type="text"
-                  placeholder={
-                    groupForm.format === 'Offline'
-                      ? 'VD: Phòng tự học Thư viện HCMUS tầng 2'
-                      : 'VD: meet.google.com/abc-xyz'
-                  }
-                  value={groupForm.meeting_link}
-                  onChange={(e) => setGroupForm({ ...groupForm, meeting_link: e.target.value })}
-                  className="w-full px-3 py-2 border border-slate-300 rounded-lg text-sm focus:outline-none focus:border-[#0f6cbf] focus:ring-2 focus:ring-[#0f6cbf]/15"
-                />
-              </div>
-
-              <div>
-                <label className="block text-xs font-semibold text-slate-700 mb-1">Cách hoạt động của nhóm</label>
-                <textarea
-                  rows="2"
-                  placeholder="Mỗi buổi ôn theo từng chương, sửa bài tập trọng tâm..."
-                  value={groupForm.description}
-                  onChange={(e) => setGroupForm({ ...groupForm, description: e.target.value })}
-                  className="w-full px-3 py-2 border border-slate-300 rounded-lg text-sm focus:outline-none focus:border-[#0f6cbf] focus:ring-2 focus:ring-[#0f6cbf]/15"
-                />
-              </div>
-
-              <div className="flex justify-end gap-2 pt-3 border-t border-slate-100">
-                <button
-                  type="button"
-                  onClick={() => setShowGroupModal(false)}
-                  className="px-4 py-2 rounded-lg border border-slate-300 text-xs font-semibold text-slate-700 hover:bg-slate-50 cursor-pointer"
-                >
-                  Hủy
-                </button>
-                <button
-                  type="submit"
-                  disabled={submitting}
-                  className={`px-4 py-2 rounded-lg text-white text-xs font-semibold cursor-pointer ${
-                    newGroupConflict.hasConflict
-                      ? 'bg-amber-600 hover:bg-amber-700'
-                      : 'bg-[#0f6cbf] hover:bg-[#0b5aa0]'
-                  }`}
-                >
-                  {submitting
-                    ? 'Đang tạo...'
-                    : newGroupConflict.hasConflict
-                    ? 'Vẫn tạo nhóm'
-                    : 'Tạo nhóm ôn tập'}
-                </button>
-              </div>
-            </form>
-          </div>
-        </div>
+        <CourseGroupModal
+          course={course}
+          profile={profile}
+          systemSettings={systemSettings}
+          myLedGroupCount={myLedGroupCount}
+          busySchedules={busySchedules}
+          allMyGroups={allMyGroups}
+          submitting={submitting}
+          formError={formError}
+          onClose={() => setShowGroupModal(false)}
+          onSubmit={handleCreateGroupSubmit}
+        />
       )}
 
       {showResourceModal && (
@@ -2439,6 +2493,20 @@ export default function CourseDetail({
             </form>
           </div>
         </div>
+      )}
+
+      {reportTarget && (
+        <ReportModal
+          target={reportTarget}
+          userId={userId}
+          onClose={() => setReportTarget(null)}
+          onSubmitted={() =>
+            setActionMsg({
+              type: 'info',
+              text: 'Đã gửi báo cáo vi phạm đến bộ phận Kiểm duyệt / Quản trị viên.',
+            })
+          }
+        />
       )}
 
       <ConfirmModal

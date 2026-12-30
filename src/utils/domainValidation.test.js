@@ -5,6 +5,7 @@ import {
   validateGroupCapacity,
   countGroupStudents,
   canStudentJoinGroup,
+  validateGroupProposal,
   parseHcmusStudentEmail,
   isAllowedLoginEmail,
   shouldResourceBePublic,
@@ -38,7 +39,7 @@ describe('group capacity boundary value analysis (2..80)', () => {
     assert.equal(countGroupStudents(members), 2)
   })
 
-  it('enforces enrollment, group status, duplicate membership, and capacity on join', () => {
+  it('enforces enrollment, group status, approval status, lock, duplicate membership, and capacity on join', () => {
     const fullMembers = [
       { user_id: 'u1', role: 'leader' },
       { user_id: 'u2', role: 'member' },
@@ -72,6 +73,28 @@ describe('group capacity boundary value analysis (2..80)', () => {
       false
     )
 
+    // Group waiting for admin/mod approval blocks joining
+    assert.equal(
+      canStudentJoinGroup({
+        members: [{ user_id: 'u1', role: 'leader' }],
+        maxMembers: 10,
+        approvalStatus: 'PENDING',
+        isEnrolled: true,
+      }).allowed,
+      false
+    )
+
+    // Locked group blocks joining
+    assert.equal(
+      canStudentJoinGroup({
+        members: [{ user_id: 'u1', role: 'leader' }],
+        maxMembers: 10,
+        isLocked: true,
+        isEnrolled: true,
+      }).allowed,
+      false
+    )
+
     // Mentor can still support a group even when student slots are full
     assert.equal(
       canStudentJoinGroup({
@@ -94,11 +117,108 @@ describe('group capacity boundary value analysis (2..80)', () => {
       }).allowed,
       false
     )
+
+    // Group with requiresMemberApproval flags pendingApproval for students
+    assert.deepEqual(
+      canStudentJoinGroup({
+        members: [{ user_id: 'u1', role: 'leader' }],
+        maxMembers: 10,
+        requiresMemberApproval: true,
+        isEnrolled: true,
+      }),
+      { allowed: true, pendingApproval: true, reason: '' }
+    )
+  })
+})
+
+describe('group proposal guardrails', () => {
+  it('blocks restricted accounts, banned keywords, and excessive group count for students', () => {
+    assert.equal(
+      validateGroupProposal({
+        name: 'Nhóm ôn Giải tích',
+        canCreateGroup: false,
+        createBanReason: 'Spam 5 nhóm',
+      }).valid,
+      false
+    )
+
+    assert.equal(
+      validateGroupProposal({
+        name: 'Nhóm THI HỘ cuối kỳ',
+        bannedKeywords: ['thi hộ', 'học thuê'],
+      }).valid,
+      false
+    )
+
+    assert.equal(
+      validateGroupProposal({
+        name: 'Nhóm ôn đại số',
+        currentLedCount: 3,
+        maxGroupsPerStudent: 3,
+      }).valid,
+      false
+    )
+
+    // Moderator bypasses group count limit, but is still blocked by banned keywords or account restriction
+    assert.equal(
+      validateGroupProposal({
+        name: 'Nhóm ôn Giải tích',
+        currentLedCount: 10,
+        maxGroupsPerStudent: 3,
+        canCreateGroup: true,
+        isPrivileged: true,
+        isAdmin: false,
+      }).valid,
+      true
+    )
+
+    assert.equal(
+      validateGroupProposal({
+        name: 'Nhóm thi hộ cuối kỳ',
+        bannedKeywords: ['thi hộ'],
+        currentLedCount: 10,
+        maxGroupsPerStudent: 3,
+        isPrivileged: true,
+        isAdmin: false,
+      }).valid,
+      false
+    )
+
+    assert.equal(
+      validateGroupProposal({
+        name: 'Nhóm ôn Giải tích',
+        canCreateGroup: false,
+        createBanReason: 'Spam nhóm',
+        isPrivileged: true,
+        isAdmin: false,
+      }).valid,
+      false
+    )
+
+    // Admin bypasses group count limit, banned keywords, and account restriction
+    assert.equal(
+      validateGroupProposal({
+        name: 'Nhóm chính thức Khoa',
+        bannedKeywords: ['thi hộ'],
+        description: 'Cảnh báo không thi hộ',
+        currentLedCount: 10,
+        maxGroupsPerStudent: 3,
+        canCreateGroup: false,
+        isPrivileged: true,
+        isAdmin: true,
+      }).valid,
+      true
+    )
   })
 })
 
 describe('HCMUS identity & email validation', () => {
-  it('parses valid 10-digit student email into 8-digit MSSV + 2-digit CCCD tail', () => {
+  it('parses valid 8-digit and 10-digit student emails into 8-digit MSSV', () => {
+    assert.deepEqual(parseHcmusStudentEmail('26000001@student.hcmus.edu.vn'), {
+      valid: true,
+      mssv: '26000001',
+      cccdTail: '',
+    })
     assert.deepEqual(parseHcmusStudentEmail('2612048099@student.hcmus.edu.vn'), {
       valid: true,
       mssv: '26120480',
@@ -108,11 +228,14 @@ describe('HCMUS identity & email validation', () => {
 
   it('rejects personal emails and malformed student emails on registration', () => {
     assert.equal(parseHcmusStudentEmail('student@gmail.com').valid, false)
-    assert.equal(parseHcmusStudentEmail('26120480@student.hcmus.edu.vn').valid, false)
-    assert.equal(parseHcmusStudentEmail('240101@student.hcmus.edu.vn').valid, false)
+    assert.equal(parseHcmusStudentEmail('2612048@student.hcmus.edu.vn').valid, false) // 7 digits
+    assert.equal(parseHcmusStudentEmail('261204801@student.hcmus.edu.vn').valid, false) // 9 digits
+    assert.equal(parseHcmusStudentEmail('26120480123@student.hcmus.edu.vn').valid, false) // 11 digits
+    assert.equal(parseHcmusStudentEmail('240101@student.hcmus.edu.vn').valid, false) // 6 digits
   })
 
-  it('allows both 10-digit student emails and 6-digit demo accounts on login', () => {
+  it('allows 8-digit, 10-digit student emails and legacy 6-digit demo accounts on login', () => {
+    assert.equal(isAllowedLoginEmail('26000001@student.hcmus.edu.vn'), true)
     assert.equal(isAllowedLoginEmail('2612048099@student.hcmus.edu.vn'), true)
     assert.equal(isAllowedLoginEmail('240101@student.hcmus.edu.vn'), true)
     assert.equal(isAllowedLoginEmail('someone@gmail.com'), false)

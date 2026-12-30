@@ -1,5 +1,10 @@
 import { useEffect, useMemo, useRef, useState } from 'react'
 import {
+  getSystemRoleLabel,
+  isAdminProfile,
+  isModeratorOrAdminProfile,
+} from '../constants/academic'
+import {
   Search,
   Bell,
   MessageSquare,
@@ -20,6 +25,9 @@ import {
   AlertTriangle,
   Calendar,
   Globe,
+  HelpCircle,
+  ShieldCheck,
+  Flag,
 } from 'lucide-react'
 
 function getInitials(name) {
@@ -56,6 +64,7 @@ export default function Navbar({
   onMarkNotifRead,
   onMarkAllNotifsRead,
   onOpenNotifPath,
+  onOpenOnboarding,
   enrolledCourseIds = new Set(),
 }) {
   const [openPanel, setOpenPanel] = useState(null) // 'notif' | 'groups' | 'user' | null
@@ -224,9 +233,9 @@ export default function Navbar({
   return (
     <>
       <header ref={navRef} className="bg-[#004494] text-white sticky top-0 z-40 shadow-sm">
-        <div className="max-w-[1320px] mx-auto px-4 sm:px-6 h-[58px] flex items-center justify-between gap-4">
+        <div className="max-w-[1320px] mx-auto px-4 sm:px-6 h-[58px] flex items-center justify-between gap-2 sm:gap-4">
           {/* Trái: Biểu trưng + 3 tab điều hướng */}
-          <div className="flex items-center gap-5 sm:gap-7 h-full">
+          <div className="flex items-center gap-3 sm:gap-6 h-full min-w-0 flex-1">
             <button
               onClick={() => {
                 setOpenPanel(null)
@@ -241,11 +250,14 @@ export default function Navbar({
               </div>
             </button>
 
-            <nav className="flex items-center h-full gap-0.5 sm:gap-1 text-[14px]">
+            <nav className="flex items-center h-full gap-0.5 sm:gap-1 text-[13px] sm:text-[14px] min-w-0 overflow-x-auto [scrollbar-width:none] [&::-webkit-scrollbar]:hidden">
               {[
                 { id: 'home', label: 'Trang chủ' },
                 { id: 'dashboard', label: 'Trang tổng quan' },
                 { id: 'courses', label: 'Khóa học của tôi' },
+                ...(isModeratorOrAdminProfile(profile)
+                  ? [{ id: 'admin', label: isAdminProfile(profile) ? 'Quản trị' : 'Kiểm duyệt' }]
+                  : []),
               ].map((item) => {
                 const isActive = selectedCourse ? item.id === 'courses' : activeNav === item.id
                 return (
@@ -255,7 +267,7 @@ export default function Navbar({
                       setOpenPanel(null)
                       onNavigate(item.id)
                     }}
-                    className={`relative h-full px-3 sm:px-3.5 flex items-center font-medium transition cursor-pointer ${
+                    className={`relative h-full px-2 sm:px-3 flex items-center font-medium whitespace-nowrap transition cursor-pointer ${
                       isActive ? 'text-white' : 'text-white/85 hover:text-white hover:bg-white/10'
                     }`}
                   >
@@ -269,24 +281,21 @@ export default function Navbar({
             </nav>
           </div>
 
-          {/* Phải: Nút tìm nhanh Ctrl+K + Chuông thông báo + Nhóm của tôi + Avatar */}
-          <div className="flex items-center gap-1 sm:gap-2 relative">
-            {/* 1. Nút mở tìm nhanh Ctrl + K */}
+          {/* Phải: Nút tìm kiếm + Chuông thông báo + Nhóm của tôi + Avatar */}
+          <div className="flex items-center gap-1 sm:gap-2 relative shrink-0">
+            {/* 1. Nút mở tìm kiếm nhanh */}
             <button
               onClick={openCommandPalette}
-              title="Tìm nhanh môn học, giảng viên và nhóm (Ctrl + K)"
-              className="hidden lg:inline-flex items-center gap-2.5 px-3 py-1.5 rounded-lg bg-white/12 hover:bg-white/20 border border-white/20 text-xs text-blue-100 transition cursor-pointer"
+              title="Tìm kiếm môn học, giảng viên, nhóm"
+              className="hidden lg:inline-flex items-center gap-2 px-3 py-1.5 rounded-lg bg-white/12 hover:bg-white/20 border border-white/20 text-xs text-blue-100 transition cursor-pointer"
             >
               <Search className="w-3.5 h-3.5 text-sky-200" />
-              <span>Tìm môn, GV, nhóm...</span>
-              <kbd className="px-1.5 py-0.5 rounded bg-black/20 border border-white/20 text-[10px] font-mono text-white/90">
-                Ctrl K
-              </kbd>
+              <span>Tìm kiếm...</span>
             </button>
 
             <button
               onClick={openCommandPalette}
-              title="Tìm nhanh (Ctrl + K)"
+              title="Tìm kiếm môn học, giảng viên, nhóm"
               className="lg:hidden p-2 rounded-full hover:bg-white/15 transition cursor-pointer"
             >
               <Search className="w-[18px] h-[18px]" />
@@ -334,15 +343,33 @@ export default function Navbar({
                   <div className="max-h-80 overflow-y-auto divide-y divide-slate-200/80">
                     {notifications.length === 0 ? (
                       <div className="p-6 text-center text-xs text-slate-500">
-                        Chưa có thông báo cá nhân nào. Khi có thành viên mới, lịch chốt, điểm danh hoặc tài liệu cần vote 60%, bạn sẽ nhận được ngay tại đây.
+                        Chưa có thông báo nào.
                       </div>
                     ) : (
                       notifications.map((n) => {
                         const isUnread = !n.is_read
                         const iconMeta =
-                          n.type === 'attendance_danger' || n.type === 'attendance_absent'
+                          n.type === 'attendance_danger' ||
+                          n.type === 'attendance_absent' ||
+                          n.type === 'group_rejected' ||
+                          n.type === 'group_locked' ||
+                          n.type === 'account_restricted' ||
+                          n.type === 'moderation_warning' ||
+                          n.type === 'role_revoked'
                             ? { cls: 'bg-red-50 text-red-600 border border-red-200', Icon: AlertTriangle }
-                            : n.type === 'member_joined'
+                            : n.type === 'report_submitted'
+                            ? { cls: 'bg-orange-50 text-orange-600 border border-orange-200', Icon: Flag }
+                            : n.type === 'group_proposal_pending' ||
+                              n.type === 'role_granted' ||
+                              n.type === 'leader_assigned'
+                            ? { cls: 'bg-indigo-50 text-indigo-700 border border-indigo-200', Icon: ShieldCheck }
+                            : n.type === 'group_approved' ||
+                              n.type === 'group_unlocked' ||
+                              n.type === 'member_join_approved' ||
+                              n.type === 'account_unrestricted' ||
+                              n.type === 'report_resolved'
+                            ? { cls: 'bg-emerald-50 text-emerald-700 border border-emerald-200', Icon: CheckCircle2 }
+                            : n.type === 'member_joined' || n.type === 'member_join_request'
                             ? { cls: 'bg-emerald-50 text-emerald-700 border border-emerald-200', Icon: Users }
                             : n.type === 'schedule_finalized'
                             ? { cls: 'bg-indigo-50 text-indigo-700 border border-indigo-200', Icon: Calendar }
@@ -488,7 +515,7 @@ export default function Navbar({
                   {getInitials(profile?.full_name)}
                 </div>
                 {profile?.mssv && (
-                  <span className="hidden md:inline text-xs font-mono font-medium text-sky-100">
+                  <span className="hidden xl:inline text-xs font-mono font-medium text-sky-100">
                     {profile.mssv}
                   </span>
                 )}
@@ -502,13 +529,17 @@ export default function Navbar({
                     <div className="text-xs text-slate-500 mt-0.5 truncate">{session.user.email}</div>
 
                     <div className="mt-2.5 flex flex-wrap items-center gap-1.5">
-                      {profile?.is_senior ? (
+                      {isAdminProfile(profile) ? (
+                        <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded bg-indigo-50 border border-indigo-200 text-indigo-700 text-[11px] font-semibold">
+                          <ShieldCheck className="w-3 h-3" /> {getSystemRoleLabel(profile)} · {profile?.cohort || 'K26'}
+                        </span>
+                      ) : isModeratorOrAdminProfile(profile) || profile?.is_senior ? (
                         <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded bg-amber-50 border border-amber-300 text-amber-800 text-[11px] font-semibold">
-                          <Award className="w-3 h-3" /> Mentor · {profile.cohort}
+                          <Award className="w-3 h-3" /> {getSystemRoleLabel(profile)} · {profile?.cohort || 'K24'}
                         </span>
                       ) : (
                         <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded bg-blue-50 border border-blue-200 text-[#0f6cbf] text-[11px] font-semibold">
-                          <GraduationCap className="w-3 h-3" /> Sinh viên · {profile?.cohort || 'K26'}
+                          <GraduationCap className="w-3 h-3" /> {getSystemRoleLabel(profile)} · {profile?.cohort || 'K26'}
                         </span>
                       )}
 
@@ -534,6 +565,18 @@ export default function Navbar({
                   </div>
 
                   <div className="p-1.5 space-y-0.5">
+                    {isModeratorOrAdminProfile(profile) && (
+                      <button
+                        onClick={() => {
+                          setOpenPanel(null)
+                          onNavigate('admin')
+                        }}
+                        className="w-full flex items-center gap-2 px-3 py-2 rounded-lg text-[13px] font-semibold text-indigo-700 hover:bg-indigo-50 transition cursor-pointer"
+                      >
+                        <ShieldCheck className="w-4 h-4" />
+                        <span>Trang Quản trị &amp; Kiểm duyệt</span>
+                      </button>
+                    )}
                     <button
                       onClick={() => {
                         setOpenPanel(null)
@@ -544,6 +587,18 @@ export default function Navbar({
                       <UserCog className="w-4 h-4" />
                       <span>Hồ sơ cá nhân &amp; Mật khẩu</span>
                     </button>
+                    {onOpenOnboarding && (
+                      <button
+                        onClick={() => {
+                          setOpenPanel(null)
+                          onOpenOnboarding()
+                        }}
+                        className="w-full flex items-center gap-2 px-3 py-2 rounded-lg text-[13px] font-medium text-slate-700 hover:bg-[#eef5fc] hover:text-[#0f6cbf] transition cursor-pointer"
+                      >
+                        <HelpCircle className="w-4 h-4" />
+                        <span>Hướng dẫn sử dụng</span>
+                      </button>
+                    )}
                     <button
                       onClick={() => {
                         setOpenPanel(null)

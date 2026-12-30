@@ -3,8 +3,12 @@ import { supabase } from '../supabaseClient'
 import {
   COHORTS,
   SENIOR_COHORTS,
-  FIT_MAJORS,
-  FIT_SPECIALIZATIONS,
+  HCMUS_FACULTIES,
+  HCMUS_MAJORS,
+  HCMUS_SPECIALIZATIONS,
+  getSystemRoleLabel,
+  isAdminProfile,
+  isModeratorOrAdminProfile,
   splitMajorAndSpec,
   combineMajorAndSpec,
 } from '../constants/academic'
@@ -47,7 +51,7 @@ export default function ProfilePage({
   const [cohort, setCohort] = useState(profile?.cohort || 'K26')
   const [className, setClassName] = useState(profile?.class_name || '')
   const [major, setMajor] = useState(
-    FIT_MAJORS.includes(parsed.major) ? parsed.major : parsed.major || FIT_MAJORS[0]
+    HCMUS_MAJORS.includes(parsed.major) ? parsed.major : parsed.major || HCMUS_MAJORS[0]
   )
   const [specialization, setSpecialization] = useState(parsed.specialization)
   const [supportCourseCode, setSupportCourseCode] = useState(profile?.support_course_code || '')
@@ -63,8 +67,11 @@ export default function ProfilePage({
   const [passwordMsg, setPasswordMsg] = useState(null) // { type: 'success' | 'error', text: string }
 
   const isSenior = Boolean(profile?.is_senior)
+  const isAdmin = isAdminProfile(profile)
+  const isModOrAdmin = isModeratorOrAdminProfile(profile)
+  const roleLabel = getSystemRoleLabel(profile)
   const canPickSpecialization = SENIOR_COHORTS.includes(cohort)
-  const majorOptions = FIT_MAJORS.includes(major) ? FIT_MAJORS : [major, ...FIT_MAJORS]
+  const hasCustomMajor = Boolean(major) && !HCMUS_MAJORS.includes(major)
 
   const handleSaveProfile = async (e) => {
     e.preventDefault()
@@ -131,9 +138,6 @@ export default function ProfilePage({
       <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 pb-4 border-b border-slate-200">
         <div>
           <h1 className="text-[26px] font-bold text-[#1d2125] tracking-tight">Hồ sơ cá nhân</h1>
-          <p className="text-[13.5px] text-slate-500 mt-0.5">
-            Quản lý thông tin học vụ Khoa CNTT và bảo mật mật khẩu tài khoản Study Connect.
-          </p>
         </div>
 
         <button
@@ -150,7 +154,9 @@ export default function ProfilePage({
         <div className="flex items-center gap-4 min-w-0">
           <div
             className={`w-14 h-14 rounded-2xl text-lg font-bold flex items-center justify-center shrink-0 shadow-xs ${
-              isSenior
+              isAdmin
+                ? 'bg-indigo-100 text-indigo-800 border border-indigo-300'
+                : isModOrAdmin || isSenior
                 ? 'bg-amber-100 text-amber-800 border border-amber-300'
                 : 'bg-[#004494] text-white'
             }`}
@@ -166,13 +172,17 @@ export default function ProfilePage({
               <span className="truncate">{session.user.email}</span>
             </div>
             <div className="flex flex-wrap items-center gap-1.5 mt-2">
-              {isSenior ? (
+              {isAdmin ? (
+                <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded bg-indigo-50 border border-indigo-200 text-indigo-700 text-[11px] font-semibold">
+                  <ShieldCheck className="w-3 h-3" /> {roleLabel} · {profile?.cohort || 'K26'}
+                </span>
+              ) : isModOrAdmin || isSenior ? (
                 <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded bg-amber-50 border border-amber-300 text-amber-800 text-[11px] font-semibold">
-                  <Award className="w-3 h-3" /> Mentor · {profile?.cohort || 'K24'}
+                  <Award className="w-3 h-3" /> {roleLabel} · {profile?.cohort || 'K24'}
                 </span>
               ) : (
                 <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded bg-blue-50 border border-blue-200 text-[#0f6cbf] text-[11px] font-semibold">
-                  <GraduationCap className="w-3 h-3" /> Sinh viên · {profile?.cohort || 'K26'}
+                  <GraduationCap className="w-3 h-3" /> {roleLabel} · {profile?.cohort || 'K26'}
                 </span>
               )}
               {profile?.mssv && (
@@ -184,12 +194,17 @@ export default function ProfilePage({
               <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded bg-emerald-50 border border-emerald-200 text-emerald-700 text-[11px] font-semibold">
                 <ShieldCheck className="w-3 h-3" /> {profile?.status || 'ACTIVE'}
               </span>
+              {profile?.can_create_group === false && (
+                <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded bg-red-50 border border-red-200 text-red-700 text-[11px] font-semibold">
+                  <AlertCircle className="w-3 h-3" /> Hạn chế tạo nhóm
+                </span>
+              )}
             </div>
           </div>
         </div>
 
         <div className="text-[11.5px] text-slate-500 max-w-xs leading-relaxed">
-          MSSV, Email trường, Vai trò Mentor và Trạng thái được <strong>khóa cố định</strong> ở tầng cơ sở dữ liệu để đảm bảo minh bạch học vụ.
+          MSSV, Email và Vai trò hệ thống được khóa cố định.
         </div>
       </div>
 
@@ -301,10 +316,17 @@ export default function ProfilePage({
                 onChange={(e) => setMajor(e.target.value)}
                 className="w-full px-3 py-2.5 border border-slate-300 rounded-lg text-sm bg-white focus:outline-none focus:border-[#0f6cbf]"
               >
-                {majorOptions.map((m) => (
-                  <option key={m} value={m}>
-                    {m}
-                  </option>
+                {hasCustomMajor && (
+                  <option value={major}>{major}</option>
+                )}
+                {HCMUS_FACULTIES.map((group) => (
+                  <optgroup key={group.faculty} label={group.faculty}>
+                    {group.majors.map((m) => (
+                      <option key={m} value={m}>
+                        {m}
+                      </option>
+                    ))}
+                  </optgroup>
                 ))}
               </select>
             </div>
@@ -321,11 +343,11 @@ export default function ProfilePage({
                 list="profile-specializations"
                 value={specialization}
                 onChange={(e) => setSpecialization(e.target.value)}
-                placeholder="VD: Công nghệ Phần mềm, Thị giác Máy tính..."
+                placeholder="VD: Công nghệ Phần mềm, Giải tích, Hóa Hữu cơ..."
                 className="w-full px-3.5 py-2.5 border border-slate-300 rounded-lg text-sm focus:outline-none focus:border-[#0f6cbf]"
               />
               <datalist id="profile-specializations">
-                {FIT_SPECIALIZATIONS.map((sp) => (
+                {HCMUS_SPECIALIZATIONS.map((sp) => (
                   <option key={sp} value={sp} />
                 ))}
               </datalist>
@@ -444,10 +466,6 @@ export default function ProfilePage({
               </button>
             </div>
           </div>
-
-          <p className="text-[11.5px] text-slate-500 leading-relaxed">
-            Lưu ý: Nếu bạn dùng tài khoản Demo (6 số), đổi mật khẩu sẽ áp dụng ngay cho tài khoản đó trên Supabase.
-          </p>
 
           <div className="pt-1 flex justify-end">
             <button

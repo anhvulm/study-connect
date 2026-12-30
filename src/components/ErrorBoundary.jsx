@@ -24,7 +24,7 @@ export default class ErrorBoundary extends Component {
 
   handleGoHome = () => {
     this.setState({ hasError: false, errorMessage: '' })
-    window.location.assign('/courses')
+    window.location.assign('/')
   }
 
   render() {
@@ -55,7 +55,7 @@ export default class ErrorBoundary extends Component {
               onClick={this.handleGoHome}
               className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-lg border border-slate-300 bg-white hover:bg-slate-50 text-xs font-semibold text-slate-700 cursor-pointer transition"
             >
-              <Home className="w-3.5 h-3.5" /> Về khóa học
+              <Home className="w-3.5 h-3.5" /> Về trang chủ
             </button>
             <button
               type="button"
