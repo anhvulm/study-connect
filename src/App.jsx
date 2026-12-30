@@ -184,16 +184,20 @@ export default function App() {
     return () => subscription.unsubscribe()
   }, [navigate])
 
-  const handleCloseOnboarding = useCallback(() => {
-    setShowOnboarding(false)
-    const uid = session?.user?.id
-    if (!uid) return
-    try {
-      localStorage.setItem(`sc_onboarding_done_${uid}`, 'true')
-    } catch {
-      // Bỏ qua nếu không ghi được localStorage
-    }
-  }, [session?.user?.id])
+  const handleCloseOnboarding = useCallback(
+    (dontShowAgain = false) => {
+      setShowOnboarding(false)
+      if (!dontShowAgain) return
+      const uid = session?.user?.id
+      if (!uid) return
+      try {
+        localStorage.setItem(`sc_onboarding_done_${uid}`, 'true')
+      } catch {
+        // Bỏ qua nếu không ghi được localStorage
+      }
+    },
+    [session?.user?.id]
+  )
 
   // Đóng ngăn kéo nhanh bằng phím Esc
   useEffect(() => {

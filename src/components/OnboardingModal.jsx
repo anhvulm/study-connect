@@ -59,7 +59,7 @@ export default function OnboardingModal({ profile = null, onClose }) {
   useEffect(() => {
     const handleKeyDown = (e) => {
       if (e.key === 'Escape') {
-        onClose()
+        onClose(false)
       } else if (e.key === 'ArrowRight' && step < totalSteps - 1) {
         setStep((prev) => prev + 1)
       } else if (e.key === 'ArrowLeft' && step > 0) {
@@ -72,7 +72,7 @@ export default function OnboardingModal({ profile = null, onClose }) {
 
   return (
     <div
-      onClick={onClose}
+      onClick={() => onClose(false)}
       role="dialog"
       aria-modal="true"
       aria-labelledby="onboarding-title"
@@ -94,7 +94,7 @@ export default function OnboardingModal({ profile = null, onClose }) {
           </div>
           <button
             type="button"
-            onClick={onClose}
+            onClick={() => onClose(false)}
             aria-label="Đóng hướng dẫn"
             className="p-1.5 rounded-lg text-white/80 hover:text-white hover:bg-white/15 transition cursor-pointer"
           >
@@ -167,13 +167,14 @@ export default function OnboardingModal({ profile = null, onClose }) {
         </div>
 
         {/* Thanh điều hướng dưới cùng */}
-        <div className="px-6 py-4 border-t border-slate-200 bg-slate-50/70 flex items-center justify-between gap-3">
+        <div className="px-6 py-4 border-t border-slate-200 bg-slate-50/70 flex flex-wrap items-center justify-between gap-3">
           <button
             type="button"
-            onClick={onClose}
-            className="px-3 py-2 rounded-lg text-xs font-semibold text-slate-500 hover:text-slate-800 hover:bg-slate-200/60 transition cursor-pointer"
+            onClick={() => onClose(true)}
+            title="Tắt tự động hiển thị hướng dẫn cho tài khoản này trên trình duyệt hiện tại"
+            className="px-3 py-2 rounded-lg text-xs font-semibold text-slate-500 hover:text-red-600 hover:bg-red-50 transition cursor-pointer"
           >
-            Bỏ qua
+            Không hiện nữa
           </button>
 
           <div className="flex items-center gap-2">
@@ -190,7 +191,7 @@ export default function OnboardingModal({ profile = null, onClose }) {
 
             <button
               type="button"
-              onClick={isLast ? onClose : () => setStep((prev) => prev + 1)}
+              onClick={isLast ? () => onClose(false) : () => setStep((prev) => prev + 1)}
               className="inline-flex items-center gap-1.5 px-4 py-2 rounded-lg bg-[#004494] hover:bg-[#003575] text-white text-xs font-semibold transition cursor-pointer shadow-xs"
             >
               <span>{isLast ? 'Bắt đầu sử dụng' : 'Tiếp theo'}</span>
