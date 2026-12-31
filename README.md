@@ -1,10 +1,20 @@
 # Study Connect — HCMUS
 
+[![CI — Lint, Test & Build](https://github.com/anhvulm/study-connect/actions/workflows/ci.yml/badge.svg)](https://github.com/anhvulm/study-connect/actions/workflows/ci.yml)
+
 Nền tảng kết nối học nhóm, quản lý lịch bận, điểm danh chuyên cần và chia sẻ tài liệu / kinh nghiệm khóa trên dành cho **toàn bộ sinh viên Trường ĐH Khoa học Tự nhiên, ĐHQG-HCM (HCMUS)** (9 Khoa / 24 Ngành).
 
 > **Đồ án môn học:** Nhập môn Công nghệ thông tin — Khoa Công nghệ Thông tin, Trường ĐH Khoa học Tự nhiên, ĐHQG-HCM  
-> **Link bản chạy thực tế (Vercel):** https://study-connect-pi-livid.vercel.app  
-> **Nhóm thực hiện:** *(Bổ sung Tên nhóm, Lớp, Giảng viên hướng dẫn và Danh sách thành viên tại đây)*
+> **Bản chạy thực tế (Vercel):** https://study-connect-pi-livid.vercel.app
+
+## Tài khoản Demo dùng thử nhanh
+Mật khẩu mặc định chung: `Study@123` (có thể chọn nhanh 1 chạm ngay trên màn hình Đăng nhập):
+
+| Vai trò | MSSV / Email | Mục đích kiểm thử |
+| --- | --- | --- |
+| **Quản trị viên (`admin`)** | `26000002` (`26000002@student.hcmus.edu.vn`) | Toàn quyền `/admin` (7 tab), cấu hình hệ thống, phân quyền, quản lý nhóm chính thức |
+| **Mentor / Kiểm duyệt (`moderator`)** | `26000001` (`26000001@student.hcmus.edu.vn`) | Duyệt đề xuất nhóm, xử lý báo cáo vi phạm, quản lý phòng nhóm `G001` |
+| **Sinh viên (`student`)** | `26000006` (`26000006@student.hcmus.edu.vn`) | Đăng ký học phần, vào nhóm 1 chạm, đề xuất nhóm mới, bình chọn lịch & tài liệu |
 
 ## Tech Stack
 - **Frontend:** React 19 + Vite 8 + Tailwind CSS v4 + `react-router-dom` + `lucide-react`
@@ -36,16 +46,23 @@ Nền tảng kết nối học nhóm, quản lý lịch bận, điểm danh chuy
 
 ## Cài đặt & Chạy cục bộ
 
-1. Cài dependencies:
+> Yêu cầu môi trường: **Node.js ≥ 20** và dự án **Supabase** đã chạy các migration trong `docs/migrations/`.
+
+1. Tải mã nguồn về máy:
+   ```bash
+   git clone https://github.com/anhvulm/study-connect.git
+   cd study-connect
+   ```
+2. Cài dependencies:
    ```bash
    npm install
    ```
-2. Tạo file `.env` ở thư mục gốc với thông tin Supabase project:
+3. Tạo file `.env` ở thư mục gốc với thông tin Supabase project:
    ```env
    VITE_SUPABASE_URL=https://<project-ref>.supabase.co
    VITE_SUPABASE_ANON_KEY=<anon-or-publishable-key>
    ```
-3. Chạy máy chủ phát triển:
+4. Chạy máy chủ phát triển:
    ```bash
    npm run dev
    ```
