@@ -5,8 +5,8 @@ Tài liệu ngữ cảnh kỹ thuật và nghiệp vụ dùng để bàn giao ch
 ## 1. Tổng quan & Tech Stack
 - **Mục tiêu:** Nền tảng kết nối học nhóm, quản lý lịch bận, điểm danh và chia sẻ tài liệu/kinh nghiệm từ khóa trên dành cho **toàn bộ sinh viên Trường ĐH Khoa học Tự nhiên, ĐHQG-HCM (HCMUS)**.
 - **Frontend:** React 19 + Vite 8 + Tailwind CSS v4 + `react-router-dom` + `lucide-react`.
-- **Backend / Database / Auth:** Supabase (PostgreSQL 17, Auth, RLS, Triggers, Realtime, Storage).
-- **Deploy & Repo:** GitHub (`anhvulm/study-connect`) tự động deploy lên Vercel.
+- **Backend / Database / Auth:** Supabase (`epjcdonizzpqurqhtcvd`, gói Free — PostgreSQL 17, Auth, RLS, Triggers, Realtime, Storage).
+- **Deploy & Repo:** GitHub Public (`https://github.com/anhvulm/study-connect`, MIT License, CI GitHub Actions xanh) tự động deploy lên Vercel (`https://study-connect-pi-livid.vercel.app`).
 - **Học kỳ hiển thị:** HK1 2026–2027.
 
 ## 2. Cấu trúc thư mục chính (`src/`)
@@ -123,7 +123,22 @@ Tài liệu ngữ cảnh kỹ thuật và nghiệp vụ dùng để bàn giao ch
   - `src/components/Auth.jsx`: rút gọn câu phụ tab Đăng ký thành `"Dùng email sinh viên @student.hcmus.edu.vn (MSSV 8 số)."` (vẫn giữ hỗ trợ 8 & 10 số ở tầng xử lý).
   - Seed dữ liệu demo sạch trên Supabase (`epjcdonizzpqurqhtcvd`): gắn `is_official = true` cho `G001` & `G002`, bật `requires_member_approval = true` cho `G002` + `26000006` (`PENDING`), thêm `2` đề xuất nhóm `PENDING` (`26000007` môn `CSC10012`, `26000008` môn `MTH00045`) và `1` báo cáo `PENDING` (`26000009` trên `G005`).
   - Đã áp dụng migration `docs/migrations/20261230_phase7_consolidate_rls_policies.sql` và dọn sạch toàn bộ bản ghi `[E2E-TEST]` trên Supabase (`e2e_groups = 0`, `e2e_reports = 0`, `e2e_logs = 0`, `groups_total = 9`, `groups_pending = 2`, `reports_pending = 1`, `pending_members = 1`). Cảnh báo `multiple_permissive_policies` giảm từ **`4 → 0`**. Đã đồng bộ `docs/schema.md`. (`auth_leaked_password_protection` đang `DISABLED` do dự án chạy gói Supabase Free.)
+- **Chặng 8 (`20261231` — Hoàn thiện Onboarding Demo & Chuẩn hóa Repo nộp Đồ án):**
+  - `App.jsx` & `OnboardingModal.jsx`: đổi nút `"Bỏ qua"` → **`"Không hiện nữa"`** (`handleCloseOnboarding(dontShowAgain = false)`). Đóng thường (`X`, nền ngoài, `Esc`, `"Bắt đầu sử dụng"`) không ghi `localStorage`, giúp demo nhiều lần không bị ẩn mất hướng dẫn; chỉ khi bấm `"Không hiện nữa"` mới lưu `sc_onboarding_done_<uid> = 'true'`. Giữ nguyên khung Điền nhanh tài khoản Demo trên `Auth.jsx` để phục vụ demo/chấm đồ án.
+  - Chuẩn hóa kho mã nguồn GitHub (`Public`, MIT License): thêm `.env.example`, gỡ `GEMINI.md` khỏi Git (đưa vào `.gitignore`, vẫn giữ cục bộ), xóa script `"pack"` (`repomix`) khỏi `package.json`, làm sạch `.gitignore` và tinh chỉnh `README.md` (thêm CI badge xanh, link Vercel live, bảng 3 tài khoản Demo, bước `git clone`).
+
+### Snapshot trạng thái hiện tại (`2026-12-31`)
+- **Trạng thái sản phẩm:** Hoàn chỉnh ~100% theo toàn bộ góp ý đồ án Nhập môn CNTT (HCMUS). `npm run lint` (`0` lỗi), `npm test` (`24/24` pass, 9 suites), `npm run build` xanh, CI GitHub Actions xanh (`passing`).
+- **Database Supabase (`epjcdonizzpqurqhtcvd`, gói Free):**
+  - `22 profiles` (100% MSSV 8 số: `3 admin`, `4 moderator` kiêm Mentor, `15 student`), `20 courses`, `9 study_groups` (gồm `2` đề xuất `PENDING`, `2` nhóm chính thức `G001`/`G002`), `1 report PENDING` (`G005`), `1 group_members PENDING` (`26000006` xin vào `G002`), `0` bản ghi `[E2E-TEST]`.
+  - Advisors: `auth_rls_initplan = 0`, `multiple_permissive_policies = 0`; còn `8` hàm `SECURITY DEFINER` chủ ý cho RLS/RPC và `auth_leaked_password_protection` (bị khóa ở gói Free).
+- **Hướng phát triển / nâng cấp tiếp theo (Backlog sau đồ án):**
+  1. Thêm cờ môi trường `VITE_SHOW_DEMO_ACCOUNTS` để ẩn khung điền nhanh Demo khi triển khai cho sinh viên thật.
+  2. Nhập thời khóa biểu tự động (`.ics` / Portal HCMUS) điền nhanh lưới `user_busy_schedules`.
+  3. Gợi ý nhóm học theo độ tương hợp khung giờ rảnh, giảng viên và mục tiêu.
+  4. Mở rộng danh mục học phần cho đủ 9 Khoa, thêm PWA / Web Push nhắc lịch học nhóm.
+  5. Khi triển khai thật lên gói Supabase Pro: bật `Leaked Password Protection`.
 
 ## 6. Quy ước làm việc khi tiếp quản
-- Luôn giữ khớp `props` giữa `App.jsx` -> `Navbar` / `CourseDetail` / `GroupRoom` / `AdminPage`.
+- Luôn giữ khớp `props` giữa `App.jsx` -> `Navbar` / `CourseDetail` / `GroupRoom` / `AdminPage` / `OnboardingModal`.
 - Sau mỗi chặng sửa code: chạy `npm run lint`, `npm test`, `npm run build` và cập nhật lại `project-context.md` / `docs/schema.md`.
