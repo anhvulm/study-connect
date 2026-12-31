@@ -24,11 +24,9 @@ dist-ssr
 *.sw?
 .env
 
-# File dong goi ngu canh tam cho AI (khong day len GitHub)
+# Local config & working documents (not committed)
+GEMINI.md
 repomix-output.*
 pack-*.md
-
-# Tai lieu tham khao & file danh gia cuc bo (khong dua vao repo nguon)
-Chuong07-PhanMem.pdf
 *.docx
 *.xlsx

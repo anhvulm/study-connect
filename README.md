@@ -57,7 +57,7 @@ Mật khẩu mặc định chung: `Study@123` (có thể chọn nhanh 1 chạm n
    ```bash
    npm install
    ```
-3. Tạo file `.env` ở thư mục gốc với thông tin Supabase project:
+3. Sao chép `.env.example` thành `.env` ở thư mục gốc và điền thông tin Supabase project:
    ```env
    VITE_SUPABASE_URL=https://<project-ref>.supabase.co
    VITE_SUPABASE_ANON_KEY=<anon-or-publishable-key>

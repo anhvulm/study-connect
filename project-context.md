@@ -1,6 +1,6 @@
 # PROJECT CONTEXT — Study Connect (HCMUS — ĐH Khoa học Tự nhiên, ĐHQG-HCM)
 
-Tài liệu ngữ cảnh kỹ thuật và nghiệp vụ dùng để bàn giao cho thành viên nhóm hoặc AI khi bắt đầu phiên làm việc mới.
+Tài liệu ngữ cảnh kỹ thuật và nghiệp vụ dùng để bàn giao cho thành viên nhóm khi phát triển và bảo trì dự án.
 
 ## 1. Tổng quan & Tech Stack
 - **Mục tiêu:** Nền tảng kết nối học nhóm, quản lý lịch bận, điểm danh và chia sẻ tài liệu/kinh nghiệm từ khóa trên dành cho **toàn bộ sinh viên Trường ĐH Khoa học Tự nhiên, ĐHQG-HCM (HCMUS)**.
@@ -61,9 +61,7 @@ Tài liệu ngữ cảnh kỹ thuật và nghiệp vụ dùng để bàn giao ch
 ## 4. Nhật ký quyết định & Cột mốc
 - **P0 – P2.2 & Tối ưu ban đầu (`20261225`–`20261226`):** Siết RLS, DB triggers sức chứa/60%/hủy môn, URL routing, Profile/Quên mật khẩu, Ma trận/CSV điểm danh, Google Calendar RRULE, RPC `get_group_common_availability`, Supabase Storage `study-resources` (15 MB), bảng `notifications` Realtime, `ErrorBoundary`, `ConfirmModal`, `study_groups.status`, DML grants, code-splitting (`118 kB` bundle chính), CI GitHub Actions & MIT License.
 - **Chặng 0 (`20261230` — Dọn nền Workspace):**
-  - Xóa `pack-1-core.md`, `pack-2-ui.md`, `docs/ARCHITECTURE_AND_DIAGRAMS.md`, `docs/DEFENSE_GUIDE.md`.
-  - Thêm `*.docx` và `*.xlsx` vào `.gitignore` (giữ tài liệu góp ý & Excel cục bộ để đối chiếu, không commit).
-  - Cập nhật lệnh `npm run pack` (thêm `GEMINI.md` và `src/constants/**`) chỉ dùng xuất tạm khi cần.
+  - Dọn dẹp các tài liệu nháp cũ và đưa các file Word/Excel góp ý vào `.gitignore` để giữ kho mã nguồn sạch sẽ.
 - **Chặng 1 (`20261230` — Database Phân quyền 3 cấp, Kiểm duyệt & Demo 8 số):**
   - Phân tích `StudyConnect.xlsx`: sheet `Mon_hoc` là bản nháp cũ 6 môn mã giả (`IT101`/`MA101`), nên **giữ nguyên 20 môn thật chuẩn HCMUS** trên DB; sheet `Tai_khoan` chứa đúng 20 nhân vật Demo hiện có nâng cấp từ 6 số lên 8 số -> đã cập nhật **in-place theo UUID** đồng bộ `auth.users`, `auth.identities` và `public.profiles` sang `26000001`–`26000020`.
   - Migration `docs/migrations/20261230_phase1_hcmus_roles_moderation_and_demo8.sql` (đã áp dụng qua Supabase MCP, `0` lệnh `DROP`):
