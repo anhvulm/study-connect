@@ -2,6 +2,10 @@
 
 Nền tảng kết nối học nhóm, quản lý lịch bận, điểm danh chuyên cần và chia sẻ tài liệu / kinh nghiệm khóa trên dành cho **toàn bộ sinh viên Trường ĐH Khoa học Tự nhiên, ĐHQG-HCM (HCMUS)** (9 Khoa / 24 Ngành).
 
+> **Đồ án môn học:** Nhập môn Công nghệ thông tin — Khoa Công nghệ Thông tin, Trường ĐH Khoa học Tự nhiên, ĐHQG-HCM  
+> **Link bản chạy thực tế (Vercel):** https://study-connect-pi-livid.vercel.app  
+> **Nhóm thực hiện:** *(Bổ sung Tên nhóm, Lớp, Giảng viên hướng dẫn và Danh sách thành viên tại đây)*
+
 ## Tech Stack
 - **Frontend:** React 19 + Vite 8 + Tailwind CSS v4 + `react-router-dom` + `lucide-react`
 - **Backend / Database / Realtime / Storage:** Supabase (PostgreSQL 17, Auth, RLS, Triggers, Realtime, Storage)
@@ -13,12 +17,12 @@ Nền tảng kết nối học nhóm, quản lý lịch bận, điểm danh chuy
    - Hỗ trợ điền nhanh 3 tài khoản Demo 8 số đại diện đủ 3 vai trò từ bộ `26000001`–`26000020` (`Study@123`), Quên mật khẩu & Đổi mật khẩu.
    - Chỉnh sửa thông tin học vụ (họ tên, khóa `K26`–`K22`, lớp, ngành học theo 9 Khoa / 24 Ngành HCMUS, chuyên ngành, môn phụ trách Mentor) trong khi MSSV/vai trò hệ thống được bảo vệ bởi DB trigger.
 2. **Phân quyền 3 cấp, Kiểm duyệt nhóm & Trang Quản trị (`/admin`):**
-   - 3 vai trò hệ thống trên `profiles.system_role`: **Sinh viên** (`student`), **Người kiểm duyệt** (`moderator`), **Quản trị viên** (`admin`).
-   - Luồng đề xuất tạo nhóm: tự động kiểm tra khóa tạo nhóm (`can_create_group`), từ khóa cấm và giới hạn nhóm từ `system_settings` qua DB trigger; nhóm hỗ trợ công tắc **duyệt thành viên mới** (`requires_member_approval`), nhãn chính thức (`is_official`) và tạm khóa (`is_locked`).
+   - 3 vai trò hệ thống trên `profiles.system_role`: **Sinh viên** (`student`), **Mentor / Kiểm duyệt** (`moderator`), **Quản trị viên** (`admin`).
+   - Luồng đề xuất tạo nhóm: tự động kiểm tra khóa tạo nhóm (`can_create_group`), từ khóa cấm và giới hạn nhóm từ `system_settings` qua DB trigger; nhóm hỗ trợ công tắc **duyệt thành viên mới** (`requires_member_approval` — chỉ Trưởng nhóm/Mentor của nhóm đó hoặc Admin dự phòng được duyệt), nhãn chính thức (`is_official`) và tạm khóa (`is_locked`).
    - Hệ thống **báo cáo vi phạm** (`reports`) cho nhóm học, tin nhắn, tài liệu và bài chia sẻ.
-   - Trang `/admin` (code-splitting riêng) gồm 7 tab: **Tổng quan** (4 KPI + biểu đồ SVG tăng trưởng nhóm), **Xét duyệt**, **Nhóm học** (lập nhóm chính thức, gắn/gỡ nhãn, khóa/mở khóa, đổi trưởng nhóm, xóa), **Thành viên** (tra cứu hồ sơ nhóm, phân quyền kiểm duyệt, khóa tạo nhóm, gửi nhắc nhở), **Báo cáo** (xem bằng chứng trực tiếp, cảnh cáo, xóa nội dung & file Storage, đóng/khóa nhóm), **Cài đặt** (`system_settings`) và **Nhật ký** (`audit_logs`).
-3. **Trang chủ tối giản, 20 học phần HCMUS & Hướng dẫn người mới:**
-   - Trang chủ hiển thị đúng thứ tự: **Mốc thời gian → Các môn đã đăng ký → Các học phần truy cập gần đây**; tích hợp popup **Hướng dẫn sử dụng 4 bước** (`OnboardingModal`) cho người dùng mới.
+   - Trang `/admin` (code-splitting riêng) gồm 7 tab: **Tổng quan** (4 KPI + biểu đồ SVG tăng trưởng nhóm), **Xét duyệt**, **Nhóm học** (lập nhóm chính thức, gắn/gỡ nhãn, khóa/mở khóa, đổi trưởng nhóm, xóa), **Thành viên** (tra cứu hồ sơ nhóm, phân quyền Mentor / Kiểm duyệt, khóa tạo nhóm, gửi nhắc nhở), **Báo cáo** (xem bằng chứng trực tiếp, cảnh cáo, xóa nội dung & file Storage, đóng/khóa nhóm), **Cài đặt** (`system_settings`) và **Nhật ký** (`audit_logs`).
+3. **Trang chủ tối giản, Navbar responsive, 20 học phần HCMUS & Hướng dẫn người mới:**
+   - Trang chủ hiển thị đúng thứ tự: **Mốc thời gian → Các môn đã đăng ký → Các học phần truy cập gần đây**; thanh điều hướng responsive (menu hamburger cho màn hình `< 1024px`, thanh ngang cho desktop); tích hợp popup **Hướng dẫn sử dụng 4 bước** (`OnboardingModal`) có nút **`Không hiện nữa`** để tránh ẩn nhầm khi demo.
    - 20 học phần thật thuộc 6 đơn vị (`CNTT`, `Toán - Tin học`, `Vật lý - VLKT`, `Hóa học`, `Sinh học`, `Thỉnh giảng PLĐC`), mỗi môn 3 giảng viên và đề cương 5 chương.
    - Vào nhóm / tạo nhóm **1 chạm** khi chưa đăng ký môn (tự xác nhận đăng ký học phần kèm tham gia/đề xuất nhóm); chặn hủy môn khi còn ở trong nhóm hoặc còn yêu cầu chờ duyệt.
    - Tìm kiếm nhanh toàn cục theo tên môn, mã môn, khoa, giảng viên và nhóm.
